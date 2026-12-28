@@ -1,0 +1,203 @@
+import { getServiceClient } from "./supabase-server";
+
+type Db = ReturnType<typeof getServiceClient>;
+
+/**
+ * Early-payment discount and late fee.
+ *
+ * Each term's fees are due a set number of days after the term starts
+ * (school setting `fee_due_days`, default 30).
+ * - Early payment: a family that clears the student's whole balance on or
+ *   before the due date gets `early_payment_discount_pct` off that term's
+ *   tuition, credited as an "Early Payment Discount" line.
+ * - Late fee: after the due date, an admin can charge `late_fee_amount` once
+ *   per term to every student who still owes, as a "Late Payment Fee" line.
+ *
+ * Both are one-off lines on the student's account: they are never repeated
+ * into the next term or copied to new students.
+ */
+export const EARLY_DISCOUNT_NAME = "Early Payment Discount";
+export const LATE_FEE_NAME = "Late Payment Fee";
+const ONE_OFF_PREFIXES = ["Previous Term Balance", EARLY_DISCOUNT_NAME, LATE_FEE_NAME];
+
+/** Fee lines that belong to one term only (balances, discounts, penalties). */
+export function isOneOffFee(name: string | null | undefined): boolean {
+  return !!name && ONE_OFF_PREFIXES.some((p) => name.startsWith(p));
+}
+
+export interface DeadlineSettings {
+  earlyPaymentDiscountPct: number;
+  lateFeeAmount: number;
+  feeDueDays: number;
+}
+
+export async function getDeadlineSettings(db: Db, schoolId: string): Promise<DeadlineSettings> {
+  const { data } = await db.from("schools").select("settings").eq("id", schoolId).maybeSingle();
+  const s = ((data as { settings?: Record<string, unknown> } | null)?.settings ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  return {
+    earlyPaymentDiscountPct: Math.min(100, Math.max(0, num(s.early_payment_discount_pct, 0))),
+    lateFeeAmount: Math.max(0, num(s.late_fee_amount, 0)),
+    feeDueDays: Math.min(366, Math.max(0, Math.round(num(s.fee_due_days, 30)))),
+  };
+}
+
+export interface TermDue {
+  id: string;
+  name: string;
+  start_date: string;
+  due_date: string; // YYYY-MM-DD
+}
+
+export async function currentTermDue(db: Db, schoolId: string, feeDueDays: number): Promise<TermDue | null> {
+  const { data } = await db
+    .from("terms")
+    .select("id, name, start_date, academic_year:academic_years!inner(school_id)")
+    .eq("is_current", true)
+    .eq("academic_year.school_id", schoolId)
+    .maybeSingle();
+  const t = data as { id: string; name: string; start_date: string } | null;
+  if (!t?.start_date) return null;
+  const due = new Date(Date.parse(t.start_date) + feeDueDays * 86_400_000).toISOString().slice(0, 10);
+  return { id: t.id, name: t.name, start_date: t.start_date, due_date: due };
+}
+
+/** Find or create the hidden fee structure that holds one kind of one-off line. */
+async function oneOffStructure(db: Db, schoolId: string, name: string, category: string): Promise<string | null> {
+  const { data: found } = await db
+    .from("fee_structures").select("id").eq("school_id", schoolId).eq("name", name).limit(1).maybeSingle();
+  if (found) return (found as { id: string }).id;
+  const { data } = await db
+    .from("fee_structures")
+    .insert({ school_id: schoolId, name, category, amount: 0, frequency: "custom", is_active: false })
+    .select("id")
+    .single();
+  return (data as { id: string } | null)?.id ?? null;
+}
+
+/** Balance owed per student: all charges minus confirmed payments. */
+export async function balances(db: Db, studentIds: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>(studentIds.map((id) => [id, 0]));
+  for (let i = 0; i < studentIds.length; i += 200) {
+    const chunk = studentIds.slice(i, i + 200);
+    const { data: charges } = await db
+      .from("fee_assignments").select("student_id, amount_after_discount").in("student_id", chunk);
+    for (const c of (charges ?? []) as Array<{ student_id: string; amount_after_discount: number | null }>) {
+      out.set(c.student_id, (out.get(c.student_id) ?? 0) + Number(c.amount_after_discount ?? 0));
+    }
+    const { data: paid } = await db
+      .from("fee_payments").select("student_id, amount_paid").in("student_id", chunk).eq("status", "confirmed");
+    for (const p of (paid ?? []) as Array<{ student_id: string; amount_paid: number }>) {
+      out.set(p.student_id, (out.get(p.student_id) ?? 0) - Number(p.amount_paid));
+    }
+  }
+  for (const [k, v] of out) out.set(k, Math.round(v * 100) / 100);
+  return out;
+}
+
+/**
+ * Call after a confirmed payment. If it was made by the due date and the
+ * student now owes nothing beyond the discount itself, credit the discount.
+ * Returns the amount credited (0 when it doesn't apply or was already given).
+ */
+export async function applyEarlyPaymentDiscount(
+  schoolId: string,
+  studentId: string,
+  paidOn: string | null | undefined
+): Promise<number> {
+  const db = getServiceClient();
+  const settings = await getDeadlineSettings(db, schoolId);
+  if (settings.earlyPaymentDiscountPct <= 0) return 0;
+  const term = await currentTermDue(db, schoolId, settings.feeDueDays);
+  if (!term) return 0;
+  const day = (paidOn ? String(paidOn) : new Date().toISOString()).slice(0, 10);
+  if (day > term.due_date) return 0;
+
+  const { data: lines } = await db
+    .from("fee_assignments")
+    .select("amount_after_discount, fee_structure:fee_structures!inner(name, category)")
+    .eq("student_id", studentId)
+    .eq("term_id", term.id);
+  type Line = { amount_after_discount: number | null; fee_structure: { name: string; category: string } | { name: string; category: string }[] };
+  let tuition = 0;
+  for (const l of (lines ?? []) as unknown as Line[]) {
+    const fs = Array.isArray(l.fee_structure) ? l.fee_structure[0] : l.fee_structure;
+    if (fs?.name === EARLY_DISCOUNT_NAME) return 0; // already given this term
+    if (fs?.category === "tuition" && !isOneOffFee(fs.name)) tuition += Number(l.amount_after_discount ?? 0);
+  }
+  const discount = Math.round(tuition * settings.earlyPaymentDiscountPct) / 100;
+  if (discount <= 0) return 0;
+
+  const owed = (await balances(db, [studentId])).get(studentId) ?? 0;
+  if (owed > discount + 0.005) return 0;
+
+  const structureId = await oneOffStructure(db, schoolId, EARLY_DISCOUNT_NAME, "tuition");
+  if (!structureId) return 0;
+  const { data, error } = await db
+    .from("fee_assignments")
+    .upsert(
+      { student_id: studentId, fee_structure_id: structureId, term_id: term.id, amount_after_discount: -discount, is_opted_in: true },
+      { onConflict: "student_id,fee_structure_id,term_id", ignoreDuplicates: true }
+    )
+    .select("id");
+  return !error && (data ?? []).length > 0 ? discount : 0;
+}
+
+export interface LateFeeRun {
+  term: TermDue | null;
+  amount: number;
+  due: boolean; // the due date has passed
+  overdue: Array<{ student_id: string; name: string; balance: number }>;
+  charged: number;
+}
+
+/**
+ * Students who still owe after the current term's due date and have not yet
+ * been charged this term's late fee. With `charge`, add the fee to each.
+ */
+export async function lateFees(schoolId: string, charge: boolean): Promise<LateFeeRun> {
+  const db = getServiceClient();
+  const settings = await getDeadlineSettings(db, schoolId);
+  const term = await currentTermDue(db, schoolId, settings.feeDueDays);
+  const today = new Date().toISOString().slice(0, 10);
+  const run: LateFeeRun = { term, amount: settings.lateFeeAmount, due: !!term && today > term.due_date, overdue: [], charged: 0 };
+  if (!term || !run.due || settings.lateFeeAmount <= 0) return run;
+
+  const { data: students } = await db
+    .from("students").select("id, first_name, last_name").eq("school_id", schoolId).eq("status", "active");
+  const list = (students ?? []) as Array<{ id: string; first_name: string; last_name: string }>;
+  if (list.length === 0) return run;
+
+  const { data: already } = await db
+    .from("fee_assignments")
+    .select("student_id, fee_structure:fee_structures!inner(name, school_id)")
+    .eq("term_id", term.id)
+    .eq("fee_structure.name", LATE_FEE_NAME)
+    .eq("fee_structure.school_id", schoolId);
+  const charged = new Set(((already ?? []) as Array<{ student_id: string }>).map((a) => a.student_id));
+
+  const owed = await balances(db, list.map((s) => s.id));
+  run.overdue = list
+    .filter((s) => !charged.has(s.id) && (owed.get(s.id) ?? 0) > 0.005)
+    .map((s) => ({ student_id: s.id, name: `${s.first_name} ${s.last_name}`, balance: owed.get(s.id) ?? 0 }))
+    .sort((a, b) => b.balance - a.balance);
+
+  if (charge && run.overdue.length > 0) {
+    const structureId = await oneOffStructure(db, schoolId, LATE_FEE_NAME, "other");
+    if (structureId) {
+      const rows = run.overdue.map((o) => ({
+        student_id: o.student_id,
+        fee_structure_id: structureId,
+        term_id: term.id,
+        amount_after_discount: settings.lateFeeAmount,
+        is_opted_in: true,
+      }));
+      const { data } = await db
+        .from("fee_assignments")
+        .upsert(rows, { onConflict: "student_id,fee_structure_id,term_id", ignoreDuplicates: true })
+        .select("id");
+      run.charged = (data ?? []).length;
+    }
+  }
+  return run;
+}

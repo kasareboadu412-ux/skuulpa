@@ -22,6 +22,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { LateFeesDialog } from "./late-fees-dialog";
 import {
   Search,
   Plus,
@@ -36,6 +37,7 @@ import {
   MessageCircle,
   Mail,
   CheckCircle2,
+  AlarmClock,
 } from "lucide-react";
 
 // ─── Types matching the API ───
@@ -521,6 +523,9 @@ function PaymentDialog({
         return;
       }
       toast.success(`Payment recorded · receipt ${data.data?.receipt_number ?? ""}`);
+      if (Number(data.early_payment_discount) > 0) {
+        toast.success(`Paid by the due date: early payment discount of ${formatCurrency(Number(data.early_payment_discount))} credited`);
+      }
       const feeName = assignments.find((a) => a.id === assignmentId)?.fee_structure?.name ?? "General payment";
       setRecorded({
         receipt_number: data.data?.receipt_number ?? "—",
@@ -837,6 +842,7 @@ function AssignPanel({
 
 export default function FeesPage() {
   const [activeTab, setActiveTab] = useState<"structures" | "assign" | "assignments" | "ledger">("structures");
+  const [showLateFees, setShowLateFees] = useState(false);
   const [loading, setLoading] = useState(true);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [classes, setClasses] = useState<ClassRow[]>([]);
@@ -961,6 +967,9 @@ export default function FeesPage() {
         return;
       }
       toast.success("Payment confirmed");
+      if (Number(data.early_payment_discount) > 0) {
+        toast.success(`Early payment discount of ${formatCurrency(Number(data.early_payment_discount))} credited`);
+      }
       void loadAll();
     } catch {
       toast.error("Network error");
@@ -993,8 +1002,15 @@ export default function FeesPage() {
             <CreditCard className="h-4 w-4 mr-1" />
             Record Payment
           </Button>
+          <Button variant="outline" onClick={() => setShowLateFees(true)}>
+            <AlarmClock className="h-4 w-4 mr-1" />
+            Late fees
+          </Button>
         </div>
       </div>
+      {showLateFees && (
+        <LateFeesDialog onClose={() => setShowLateFees(false)} onCharged={() => void loadAll()} />
+      )}
 
       <div className="flex gap-1 rounded-lg bg-gray-100 p-1 w-fit">
         {[

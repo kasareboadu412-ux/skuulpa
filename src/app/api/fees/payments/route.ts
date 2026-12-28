@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
+import { applyEarlyPaymentDiscount } from "@/lib/fee-deadlines";
 
 export const runtime = "nodejs";
 
@@ -142,7 +143,12 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) return NextResponse.json({ error: "Failed to record payment" }, { status: 400 });
-    return NextResponse.json({ data }, { status: 201 });
+
+    let earlyDiscount = 0;
+    if (resolvedStatus === "confirmed") {
+      try { earlyDiscount = await applyEarlyPaymentDiscount(schoolId, student_id, data.payment_date); } catch { /* ignore */ }
+    }
+    return NextResponse.json({ data, early_payment_discount: earlyDiscount }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

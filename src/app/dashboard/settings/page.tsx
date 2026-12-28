@@ -365,29 +365,51 @@ export default function SettingsPage() {
                   </span>
                 </span>
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 opacity-70">
+              <div className="rounded-md border p-3 space-y-4 max-w-xl">
                 <div className="space-y-2">
-                  <Label htmlFor="earlyPaymentDiscount">Early payment discount (%)</Label>
+                  <Label htmlFor="feeDueDays">Fees are due (days after the term starts)</Label>
                   <Input
-                    id="earlyPaymentDiscount"
+                    id="feeDueDays"
                     type="number"
-                    value={Number(getSetting("early_payment_discount_pct", 0))}
-                    onChange={(e) => updateSetting("early_payment_discount_pct", Number(e.target.value))}
+                    min={0}
+                    max={366}
+                    className="max-w-[8rem]"
+                    value={Number(getSetting("fee_due_days", 30))}
+                    onChange={(e) => updateSetting("fee_due_days", Number(e.target.value))}
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="lateFee">Late fee (GH₵)</Label>
-                  <Input
-                    id="lateFee"
-                    type="number"
-                    value={Number(getSetting("late_fee_amount", 0))}
-                    onChange={(e) => updateSetting("late_fee_amount", Number(e.target.value))}
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="earlyPaymentDiscount">Early payment discount (%)</Label>
+                    <Input
+                      id="earlyPaymentDiscount"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={Number(getSetting("early_payment_discount_pct", 0))}
+                      onChange={(e) => updateSetting("early_payment_discount_pct", Number(e.target.value))}
+                    />
+                    <p className="text-xs text-gray-500">
+                      A family that clears the whole balance by the due date gets this % off the term&apos;s tuition,
+                      credited automatically when the payment is recorded.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="lateFee">Late fee (GH₵)</Label>
+                    <Input
+                      id="lateFee"
+                      type="number"
+                      min={0}
+                      value={Number(getSetting("late_fee_amount", 0))}
+                      onChange={(e) => updateSetting("late_fee_amount", Number(e.target.value))}
+                    />
+                    <p className="text-xs text-gray-500">
+                      Charged once per term to students still owing after the due date. You review the list and charge
+                      it from Fees → Late fees.
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-amber-700 sm:col-span-2">
-                  Not applied automatically yet. These are saved for reference only; adjust a family&apos;s fees by hand
-                  for now.
-                </p>
+                <p className="text-xs text-gray-500">0 turns either one off.</p>
               </div>
             </CardContent>
           </Card>

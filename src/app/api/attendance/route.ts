@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { isSchoolAdmin, requireStaff } from "@/lib/auth-guard";
+import { canWorkWithClass } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -68,6 +69,9 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
 
       if (!classRow) return NextResponse.json({ error: "Class not found" }, { status: 404 });
+      if (!(await canWorkWithClass(auth, class_id))) {
+        return NextResponse.json({ error: "You can only take attendance for classes you teach" }, { status: 403 });
+      }
 
       const { data: students } = await supabase
         .from("students")
@@ -111,17 +115,21 @@ export async function POST(request: NextRequest) {
     // Verify student belongs to this school
     const { data: student } = await supabase
       .from("students")
-      .select("id")
+      .select("id, class_id")
       .eq("id", student_id)
       .eq("school_id", schoolId)
       .maybeSingle();
 
     if (!student) return NextResponse.json({ error: "Student not found" }, { status: 404 });
+    const studentClass = (student as { class_id: string | null }).class_id;
+    if (!studentClass ? !isSchoolAdmin(auth.role) : !(await canWorkWithClass(auth, studentClass))) {
+      return NextResponse.json({ error: "You can only take attendance for classes you teach" }, { status: 403 });
+    }
 
     const { data, error } = await supabase
       .from("attendance_records")
       .upsert(
-        [{ student_id, class_id: class_id ?? null, date, status: status ?? "present", recorded_by: recorded_by ?? null }],
+        [{ student_id, class_id: studentClass ?? class_id ?? null, date, status: status ?? "present", recorded_by: recorded_by ?? null }],
         { onConflict: "student_id, date", ignoreDuplicates: false }
       )
       .select("*, student:students(*), class:classes(*)")

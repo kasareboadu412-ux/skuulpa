@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaff, requireSchoolAdmin, verifyClassBelongsToSchool } from "@/lib/auth-guard";
+import { EARLY_DISCOUNT_NAME, LATE_FEE_NAME } from "@/lib/fee-deadlines";
 
 export const runtime = "nodejs";
 
@@ -26,7 +27,11 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Failed to fetch fee structures" }, { status: 400 });
-    return NextResponse.json({ data });
+    // Hide the internal holders of early-payment discounts and late fees.
+    const visible = (data ?? []).filter(
+      (f: { name: string }) => f.name !== EARLY_DISCOUNT_NAME && f.name !== LATE_FEE_NAME
+    );
+    return NextResponse.json({ data: visible });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
