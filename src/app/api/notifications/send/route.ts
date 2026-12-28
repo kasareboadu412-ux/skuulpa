@@ -79,7 +79,8 @@ export async function POST(request: NextRequest) {
 
     const { data: broadcast, error: broadcastError } = await supabase
       .from("whatsapp_broadcasts")
-      .insert([{ school_id: schoolId, target: student_id, message_text: message, sent_count: targets.length, status: "pending" }])
+      // status must be one of sent/failed/partial (DB check constraint).
+      .insert([{ school_id: schoolId, target: student_id, message_text: message, sent_count: targets.length, status: "sent" }])
       .select("*")
       .single();
 

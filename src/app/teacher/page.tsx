@@ -1,5 +1,6 @@
 "use client";
 
+import { clockWithGps } from "@/lib/gps-clock";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -57,17 +58,10 @@ export default function TeacherDashboard() {
   const clock = async (action: "in" | "out") => {
     setClocking(true);
     try {
-      const res = await fetch("/api/teachers/me", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      const json = await res.json();
-      if (!res.ok) { toast.error(json.error || "Failed"); return; }
+      const result = await clockWithGps(action);
+      if (!result.ok) { toast.error(result.error || "Failed"); return; }
       toast.success(action === "in" ? "Clocked in" : "Clocked out");
       void load();
-    } catch {
-      toast.error("Network error");
     } finally {
       setClocking(false);
     }
@@ -116,7 +110,7 @@ export default function TeacherDashboard() {
               <LogOut className="h-4 w-4 mr-2" /> Clock out
             </Button>
           ) : (
-            <Button onClick={() => clock("in")} disabled={clocking}>
+            <Button onClick={() => clock("in")} disabled={clocking || !!data.today_attendance?.clock_in_time}>
               <Clock className="h-4 w-4 mr-2" />
               {data.today_attendance?.clock_in_time ? "Clocked out today" : "Clock in"}
             </Button>

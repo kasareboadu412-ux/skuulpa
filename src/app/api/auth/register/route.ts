@@ -61,6 +61,7 @@ export async function POST(request: NextRequest) {
       password: password as string,
       email_confirm: true,
       user_metadata: { role: "proprietor", name: trimmedName },
+      app_metadata: { role: "proprietor" },
     });
 
     if (signUpError || !authData.user) {
@@ -75,12 +76,24 @@ export async function POST(request: NextRequest) {
     let schoolRow: { id: string; name: string; short_code: string } | null = null;
 
     try {
-      const shortCode = schoolNameStr
-        .split(" ")
-        .map((w) => w[0])
+      // short_code is globally unique (it is the public admission-form code),
+      // so add a numeric suffix when another school already uses the initials.
+      const baseCode = schoolNameStr
+        .split(/\s+/)
+        .map((w) => w.replace(/[^A-Za-z0-9]/g, "")[0] ?? "")
         .join("")
         .toUpperCase()
         .slice(0, 5) || "SCH";
+      let shortCode = baseCode;
+      for (let n = 2; n < 1000; n++) {
+        const { data: clash } = await sbAdmin
+          .from("schools")
+          .select("id")
+          .eq("short_code", shortCode)
+          .maybeSingle();
+        if (!clash) break;
+        shortCode = `${baseCode}${n}`;
+      }
 
       const { data: schoolResult, error: schoolError } = await sbAdmin
         .from("schools")
@@ -112,6 +125,7 @@ export async function POST(request: NextRequest) {
       // Update user metadata to include school_id so API routes can resolve it
       await sbAdmin.auth.admin.updateUserById(authUserId, {
         user_metadata: { role: "proprietor", name: trimmedName, school_id: schoolRow.id },
+        app_metadata: { role: "proprietor", school_id: schoolRow.id },
       });
 
       // Create teacher/profile record for the proprietor

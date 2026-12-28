@@ -18,9 +18,16 @@ export async function GET(request: NextRequest) {
     const pageSize = 20;
     const offset = (page - 1) * pageSize;
 
+    // Inner join only when filtering by plan; otherwise schools without a
+    // subscription row would silently disappear from the list.
     let query = supabase
       .from("schools")
-      .select("*, school_subscriptions!inner(*, subscription_plans(name, code))", { count: "exact" });
+      .select(
+        plan
+          ? "*, school_subscriptions!inner(*, subscription_plans!inner(name, code))"
+          : "*, school_subscriptions(*, subscription_plans(name, code))",
+        { count: "exact" }
+      );
 
     if (status) query = query.eq("status", status);
     if (search) query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%,phone.ilike.%${search}%`);

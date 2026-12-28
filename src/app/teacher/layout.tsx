@@ -21,8 +21,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
+import { clockWithGps } from "@/lib/gps-clock";
 
 const navItems = [
   { label: "Dashboard", href: "/teacher", icon: LayoutDashboard },
@@ -46,36 +46,28 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   const [loadingTeacher, setLoadingTeacher] = useState(true);
 
   useEffect(() => {
+    // The session lives in server-set cookies, so load through the API (a
+    // browser Supabase client would not see it and would bounce to /auth/login).
     async function loadTeacherData() {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) {
+        const res = await fetch("/api/teachers/me");
+        if (res.status === 401) {
           router.push("/auth/login");
           return;
         }
+        const json = await res.json();
+        const me = json.data as
+          | {
+              teacher: { first_name: string; last_name: string };
+              owned_classes: { name: string }[];
+              today_attendance: { clock_in_time: string | null; clock_out_time: string | null } | null;
+            }
+          | undefined;
 
-        const { data: teacher } = await supabase
-          .from("teachers")
-          .select("*, teacher_subject_assignments(*), classes(*)")
-          .eq("user_id", user.id)
-          .single();
-
-        if (teacher) {
-          setTeacherName(`${teacher.first_name} ${teacher.last_name}`);
-
-          const classNames = teacher.classes
-            ? teacher.classes.map((c: { name: string }) => c.name)
-            : [];
-          setClassAssignments(classNames);
-
-          const today = new Date().toISOString().split("T")[0];
-          const { data: attendance } = await supabase
-            .from("teacher_attendance")
-            .select("*")
-            .eq("teacher_id", teacher.id)
-            .eq("date", today)
-            .single();
-
+        if (me?.teacher) {
+          setTeacherName(`${me.teacher.first_name} ${me.teacher.last_name}`);
+          setClassAssignments((me.owned_classes ?? []).map((c) => c.name));
+          const attendance = me.today_attendance;
           if (attendance) {
             setClockedIn(!!attendance.clock_in_time && !attendance.clock_out_time);
             setClockInTime(attendance.clock_in_time);
@@ -91,51 +83,20 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   }, [router]);
 
   async function handleClockIn() {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const { data: teacher } = await supabase
-        .from("teachers")
-        .select("id")
-        .eq("user_id", user.id)
-        .single();
-
-      if (!teacher) return;
-
-      const today = new Date().toISOString().split("T")[0];
-      const now = new Date().toTimeString().split(" ")[0];
-
-      if (!clockedIn) {
-        const { error } = await supabase.from("teacher_attendance").upsert(
-          {
-            teacher_id: teacher.id,
-            date: today,
-            clock_in_time: now,
-            is_present: true,
-            is_late: parseInt(now.split(":")[0]) >= 8,
-            late_minutes: Math.max(0, (parseInt(now.split(":")[0]) - 8) * 60 + parseInt(now.split(":")[1])),
-          },
-          { onConflict: "teacher_id, date" }
-        );
-        if (error) throw error;
-        setClockedIn(true);
-        setClockInTime(now);
-        toast.success("Clocked in successfully");
-      } else {
-        const { error } = await supabase
-          .from("teacher_attendance")
-          .update({ clock_out_time: now })
-          .eq("teacher_id", teacher.id)
-          .eq("date", today);
-        if (error) throw error;
-        setClockedIn(false);
-        setClockInTime(null);
-        toast.success("Clocked out successfully");
-      }
-    } catch (err) {
-      console.error("Clock in/out failed", err);
-      toast.error("Failed to clock in/out");
+    const type = clockedIn ? "out" : "in";
+    const result = await clockWithGps(type);
+    if (!result.ok) {
+      toast.error(result.error || "Failed to clock in/out");
+      return;
+    }
+    if (type === "in") {
+      setClockedIn(true);
+      setClockInTime(result.data?.clock_in_time ?? result.time ?? null);
+      toast.success("Clocked in successfully");
+    } else {
+      setClockedIn(false);
+      setClockInTime(null);
+      toast.success("Clocked out successfully");
     }
   }
 
@@ -220,7 +181,6 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
                 } catch {
                   // server-side cookie clear failed; still proceed
                 }
-                await supabase.auth.signOut();
                 router.push("/auth/login");
                 router.refresh();
               }}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   CalendarCheck,
@@ -47,7 +48,7 @@ interface AbsenceNotification {
 
 export default function AttendancePage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [absences, setAbsences] = useState<AbsenceNotification[]>([]);
   const [summary, setSummary] = useState<{
@@ -67,7 +68,6 @@ export default function AttendancePage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");

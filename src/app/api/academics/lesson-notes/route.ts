@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -76,9 +76,18 @@ export async function POST(request: NextRequest) {
 
     if (!scheme) return NextResponse.json({ error: "Scheme not found" }, { status: 404 });
 
+    // teacher_id holds teachers.id everywhere else (homework, schemes…), not
+    // the auth user id.
+    const { data: teacherRow } = await getServiceClient()
+      .from("teachers")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("school_id", schoolId)
+      .maybeSingle();
+
     const { data, error } = await supabase
       .from("lesson_notes")
-      .insert([{ scheme_of_work_id, teacher_id: userId, date, topic, content: content ?? null }])
+      .insert([{ scheme_of_work_id, teacher_id: (teacherRow as { id: string } | null)?.id ?? null, date, topic, content: content ?? null }])
       .select("*, scheme:schemes_of_work(*, class:classes(*), subject:subjects(*), term:terms(*))")
       .single();
 

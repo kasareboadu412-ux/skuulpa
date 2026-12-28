@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   Wallet,
@@ -86,7 +87,7 @@ interface CategoryTotal {
 
 export default function FeesPage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [feeAssignments, setFeeAssignments] = useState<FeeAssignment[]>([]);
   const [payments, setPayments] = useState<FeePayment[]>([]);
   const [summary, setSummary] = useState<{
@@ -114,7 +115,6 @@ export default function FeesPage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");

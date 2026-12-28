@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
+import { checkTeacherLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
 
@@ -54,18 +55,20 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const sbAdmin = getServiceClient();
 
+    const limitError = await checkTeacherLimit(schoolId);
+    if (limitError) return NextResponse.json({ error: limitError, code: "plan_limit" }, { status: 403 });
+
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const role = body.role === "admin" ? "admin" : "teacher";
 
     // Strip fields we want to control here
-    const {
-      email: _e,
-      role: _r,
-      user_id: _u,
-      school_id: _s,
-      password: providedPassword,
-      ...rest
-    } = body;
+    const providedPassword = body.password;
+    const TEACHER_FIELDS = [
+      "first_name", "last_name", "phone", "employee_id", "ntc_license_url",
+      "certificates", "cv_url", "contract_start", "contract_end", "clock_in_method",
+    ];
+    const rest: Record<string, unknown> = {};
+    for (const k of TEACHER_FIELDS) if (body[k] !== undefined) rest[k] = body[k];
 
     let userId: string | null = null;
     let tempPassword: string | null = null;
@@ -94,6 +97,7 @@ export async function POST(request: NextRequest) {
         password: tempPassword,
         email_confirm: true,
         user_metadata: { role, school_id: schoolId, name: `${rest.first_name ?? ""} ${rest.last_name ?? ""}`.trim() },
+        app_metadata: { role, school_id: schoolId },
       });
 
       if (signUpError || !authData?.user) {
@@ -113,7 +117,7 @@ export async function POST(request: NextRequest) {
         email: email || null,
         school_id: schoolId,
         user_id: userId,
-        status: rest.status ?? "active",
+        status: "active",
       }])
       .select("*, school:schools(*)")
       .single();

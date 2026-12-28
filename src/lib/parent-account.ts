@@ -74,6 +74,7 @@ export async function ensureParentAccount(
     password: pin,
     email_confirm: true,
     user_metadata: { role: "parent", name, phone: normalized },
+    app_metadata: { role: "parent" },
   });
 
   if (error || !data?.user) {

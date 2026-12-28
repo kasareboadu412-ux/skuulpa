@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -62,94 +62,6 @@ export async function GET() {
         today_attendance: todayAttendance,
       },
     });
-  } catch {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
-  }
-}
-
-/**
- * POST /api/teachers/me — clock-in/out for current teacher.
- * Body: { action: "in" | "out" }
- */
-export async function POST(request: Request) {
-  const auth = await requireStaff();
-  if (auth instanceof NextResponse) return auth;
-  const { userId, schoolId } = auth;
-
-  try {
-    const body = await request.json();
-    const action = (body.action ?? "in") as "in" | "out";
-
-    const db = getServiceClient();
-    const { data: teacher } = await db
-      .from("teachers")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("school_id", schoolId)
-      .maybeSingle();
-
-    if (!teacher) return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
-
-    const teacherId = (teacher as { id: string }).id;
-    const today = new Date().toISOString().split("T")[0];
-    const now = new Date().toTimeString().split(" ")[0];
-
-    const { data: existing } = await db
-      .from("teacher_attendance")
-      .select("*")
-      .eq("teacher_id", teacherId)
-      .eq("date", today)
-      .maybeSingle();
-
-    if (action === "out") {
-      if (!existing) return NextResponse.json({ error: "Not yet clocked in" }, { status: 400 });
-      const { data, error } = await db
-        .from("teacher_attendance")
-        .update({ clock_out_time: now })
-        .eq("id", (existing as { id: string }).id)
-        .select("*")
-        .single();
-      if (error) return NextResponse.json({ error: "Failed to clock out" }, { status: 400 });
-      return NextResponse.json({ data });
-    }
-
-    // Clock in
-    if (existing && (existing as { clock_in_time: string | null }).clock_in_time) {
-      return NextResponse.json({ data: existing, message: "Already clocked in" });
-    }
-
-    const isLate = now > "07:30:00";
-    let lateMinutes = 0;
-    if (isLate) {
-      const [h, m] = now.split(":").map(Number);
-      lateMinutes = Math.max(0, (h - 7) * 60 + m - 30);
-    }
-
-    if (existing) {
-      const { data, error } = await db
-        .from("teacher_attendance")
-        .update({ clock_in_time: now, is_present: true, is_late: isLate, late_minutes: lateMinutes })
-        .eq("id", (existing as { id: string }).id)
-        .select("*")
-        .single();
-      if (error) return NextResponse.json({ error: "Failed to clock in" }, { status: 400 });
-      return NextResponse.json({ data });
-    }
-
-    const { data, error } = await db
-      .from("teacher_attendance")
-      .insert([{
-        teacher_id: teacherId,
-        date: today,
-        clock_in_time: now,
-        is_present: true,
-        is_late: isLate,
-        late_minutes: lateMinutes,
-      }])
-      .select("*")
-      .single();
-    if (error) return NextResponse.json({ error: "Failed to clock in" }, { status: 400 });
-    return NextResponse.json({ data }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

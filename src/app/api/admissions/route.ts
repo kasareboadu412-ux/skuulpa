@@ -4,6 +4,8 @@ import { requireStaffModule } from "@/lib/auth-guard";
 import { getServiceClient } from "@/lib/supabase-server";
 import { ensureParentAccount } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
+import { generateAdmissionNumber } from "@/lib/admission";
+import { checkStudentLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
 
@@ -69,8 +71,16 @@ export async function POST(request: NextRequest) {
     const db = getServiceClient();
 
     // Verify the school exists
-    const { data: school } = await db.from("schools").select("id").eq("id", school_id).maybeSingle();
-    if (!school) return NextResponse.json({ error: "School not found" }, { status: 404 });
+    const { data: school } = await db.from("schools").select("id, status").eq("id", school_id).maybeSingle();
+    if (!school || (school as { status?: string }).status === "suspended" || (school as { status?: string }).status === "disabled") {
+      return NextResponse.json({ error: "School not found" }, { status: 404 });
+    }
+
+    if (applied_class_id) {
+      const { data: cls } = await db
+        .from("classes").select("id").eq("id", applied_class_id).eq("school_id", school_id).maybeSingle();
+      if (!cls) return NextResponse.json({ error: "Class not found" }, { status: 400 });
+    }
 
     const { data, error } = await db
       .from("admission_applications")
@@ -83,8 +93,8 @@ export async function POST(request: NextRequest) {
         passport_url: passport_url ?? null,
         parent_first_name,
         parent_last_name,
-        parent_phone,
-        parent_secondary_phone: parent_secondary_phone ?? null,
+        parent_phone: String(parent_phone).replace(/\s+/g, ""),
+        parent_secondary_phone: parent_secondary_phone ? String(parent_secondary_phone).replace(/\s+/g, "") : null,
         parent_email: parent_email ?? null,
         applied_class_id: applied_class_id ?? null,
         status: "pending",
@@ -127,39 +137,38 @@ export async function PATCH(request: NextRequest) {
 
     if (!application) return NextResponse.json({ error: "Application not found" }, { status: 404 });
 
-    const { data, error } = await supabase
-      .from("admission_applications")
-      .update({ status, notes: notes ?? application.notes, updated_at: new Date().toISOString() })
-      .eq("id", id)
-      .eq("school_id", schoolId)
-      .select("*, applied_class:classes(*)")
-      .single();
+    // Enrol the child the first time an application is accepted (whether or
+    // not the application fee has been paid), before flipping the status, so
+    // a failed enrolment leaves the application re-acceptable.
+    const enrolling = status === "accepted" && application.status !== "accepted";
+    let parentLogin: { phone: string; pin: string } | null = null;
+    let studentId: string | null = null;
 
-    if (error) return NextResponse.json({ error: "Failed to update application" }, { status: 400 });
-
-    if (status === "accepted" && !application.application_fee_paid) {
-      const { data: existingStudent } = await supabase
+    if (enrolling) {
+      const db = getServiceClient();
+      const { data: existingStudent } = await db
         .from("students")
         .select("id")
+        .eq("school_id", schoolId)
         .eq("parent_primary_phone", application.parent_phone)
         .eq("first_name", application.child_first_name)
         .eq("last_name", application.child_last_name)
-        .single();
+        .limit(1)
+        .maybeSingle();
 
-      if (!existingStudent) {
-        const year = new Date().getFullYear();
-        const { count } = await supabase
-          .from("students")
-          .select("id", { count: "exact", head: true })
-          .eq("school_id", schoolId);
+      if (existingStudent) {
+        studentId = (existingStudent as { id: string }).id;
+      } else {
+        const limitError = await checkStudentLimit(schoolId);
+        if (limitError) return NextResponse.json({ error: limitError, code: "plan_limit" }, { status: 403 });
 
-        const admissionNumber = `SKL-${year}-${((count ?? 0) + 1).toString().padStart(4, "0")}`;
+        const admissionNumber = await generateAdmissionNumber(db, schoolId);
 
         // Provision a parent login account so the new family can access the portal.
         const parentName = `${application.parent_first_name} ${application.parent_last_name}`;
         const parentResult = await ensureParentAccount(application.parent_phone, parentName);
 
-        const { data: newStudent } = await supabase.from("students").insert([{
+        const { data: newStudent, error: studentError } = await db.from("students").insert([{
           school_id: schoolId,
           first_name: application.child_first_name,
           last_name: application.child_last_name,
@@ -174,21 +183,36 @@ export async function PATCH(request: NextRequest) {
           status: "active",
         }]).select("id").single();
 
-        // Auto-apply the current term's class fees to the new student.
-        if (newStudent?.id) {
-          await applyCurrentTermClassFees(schoolId, newStudent.id, application.applied_class_id);
+        if (studentError || !newStudent) {
+          return NextResponse.json(
+            { error: `Could not enrol the student: ${studentError?.message ?? "unknown error"}` },
+            { status: 400 }
+          );
         }
+        studentId = (newStudent as { id: string }).id;
+
+        // Auto-apply the current term's class fees to the new student.
+        await applyCurrentTermClassFees(schoolId, studentId, application.applied_class_id);
 
         if (parentResult.created && parentResult.pin) {
-          return NextResponse.json({
-            data,
-            parent_login: { phone: application.parent_phone, pin: parentResult.pin },
-            student_id: newStudent?.id ?? null,
-          });
+          parentLogin = { phone: application.parent_phone, pin: parentResult.pin };
         }
       }
     }
 
+    const { data, error } = await supabase
+      .from("admission_applications")
+      .update({ status, notes: notes ?? application.notes, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("school_id", schoolId)
+      .select("*, applied_class:classes(*)")
+      .single();
+
+    if (error) return NextResponse.json({ error: "Failed to update application" }, { status: 400 });
+
+    if (enrolling) {
+      return NextResponse.json({ data, parent_login: parentLogin, student_id: studentId });
+    }
     return NextResponse.json({ data });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

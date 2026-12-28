@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -8,7 +8,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
@@ -17,7 +17,13 @@ export async function PATCH(
     const body = await request.json();
     const supabase = await createSupabaseServerClient();
 
-    const { school_id: _ignored, ...patch } = body;
+    const patch: Record<string, unknown> = { ...body };
+    for (const k of ["school_id", "id", "created_at"]) delete patch[k];
+    if (patch.teacher_id) {
+      const { data: t } = await supabase
+        .from("teachers").select("id").eq("id", patch.teacher_id).eq("school_id", schoolId).maybeSingle();
+      if (!t) return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
+    }
 
     const { data, error } = await supabase
       .from("classes")
@@ -40,7 +46,7 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 

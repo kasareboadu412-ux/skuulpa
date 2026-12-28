@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
 
 export const runtime = "nodejs";
@@ -98,7 +99,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
   }
 
   // ─── Check user role — must be staff ───
-  const role = user.user_metadata?.role as string | undefined;
+  const role = resolveRole(user) || undefined;
 
   if (!role || role === "parent") {
     // This user exists but is a parent — redirect to parent flow
@@ -107,6 +108,25 @@ async function handleStaffLogin(body: Record<string, unknown>) {
       { error: "This account is registered as a parent. Please use the Parent Login option." },
       { status: 403 }
     );
+  }
+
+  // ─── Refuse staff of suspended/disabled schools ───
+  {
+    const { data: staffRow } = await getServiceClient()
+      .from("teachers")
+      .select("school:schools(status)")
+      .eq("user_id", user.id)
+      .limit(1)
+      .maybeSingle();
+    const schoolRaw = (staffRow as { school: { status: string | null } | { status: string | null }[] | null } | null)?.school;
+    const schoolStatus = (Array.isArray(schoolRaw) ? schoolRaw[0] : schoolRaw)?.status;
+    if (schoolStatus === "suspended" || schoolStatus === "disabled") {
+      await supabase.auth.signOut();
+      return NextResponse.json(
+        { error: "This school's account is suspended. Please contact Skuulr support." },
+        { status: 403 }
+      );
+    }
   }
 
   // ─── Fetch profile based on role ───
@@ -246,10 +266,22 @@ async function handleParentLogin(body: Record<string, unknown>) {
 
   const supabase = await createSupabaseServerClient();
 
-  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+  let { data: authData, error: authError } = await supabase.auth.signInWithPassword({
     email: parentEmail,
     password: pin as string,
   });
+
+  // Parent accounts created before the Skooly → Skuulr rename.
+  if (authError) {
+    const legacy = await supabase.auth.signInWithPassword({
+      email: `parent_${phoneStr}@skooly.parent`,
+      password: pin as string,
+    });
+    if (!legacy.error) {
+      authData = legacy.data;
+      authError = null;
+    }
+  }
 
   if (authError) {
     return NextResponse.json(
@@ -268,7 +300,7 @@ async function handleParentLogin(body: Record<string, unknown>) {
   }
 
   // ─── Verify role is parent ───
-  const role = user.user_metadata?.role as string | undefined;
+  const role = resolveRole(user) || undefined;
 
   if (role !== "parent") {
     await supabase.auth.signOut();

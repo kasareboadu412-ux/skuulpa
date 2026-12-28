@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   Ellipsis,
@@ -57,7 +58,7 @@ interface BehaviorSummary {
 
 export default function MorePage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [behaviorLogs, setBehaviorLogs] = useState<BehaviorLog[]>([]);
   const [behaviorSummary, setBehaviorSummary] = useState<BehaviorSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,7 +70,6 @@ export default function MorePage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");

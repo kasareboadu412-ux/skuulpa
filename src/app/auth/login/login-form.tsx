@@ -17,7 +17,12 @@ type LoginMode = "staff" | "parent";
 export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") ?? "/dashboard";
+  // Only allow same-site paths ("/x"), never "//host" or "https://host".
+  const rawRedirect = searchParams.get("redirect") ?? "";
+  const redirectTo =
+    rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") && !rawRedirect.startsWith("/\\")
+      ? rawRedirect
+      : "/dashboard";
 
   const [mode, setMode] = useState<LoginMode>("staff");
   const [email, setEmail] = useState("");

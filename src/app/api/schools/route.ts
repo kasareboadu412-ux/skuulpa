@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff, requireSuperAdmin } from "@/lib/auth-guard";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { requireStaff, requireSchoolAdmin, requireSuperAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -58,22 +58,44 @@ export async function GET(request: NextRequest) {
   }
 }
 
+const SCHOOL_EDITABLE_FIELDS = ["name", "address", "phone", "email", "logo_url"] as const;
+
 export async function PATCH(request: NextRequest) {
-  const auth = await requireStaff();
+  // School profile/settings are admin-only; teachers must not change them.
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
     const body = await request.json();
-    const { id, ...updateData } = body;
+    const { id } = body;
 
     if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
     if (id !== schoolId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-    const { data, error } = await supabase
+    // Never let a school change its own status, plan or short code here.
+    const updateData: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    for (const k of SCHOOL_EDITABLE_FIELDS) {
+      if (body[k] !== undefined) updateData[k] = body[k];
+    }
+
+    const db = getServiceClient();
+    if (body.settings && typeof body.settings === "object" && !Array.isArray(body.settings)) {
+      // Merge rather than replace, so a stale settings form cannot wipe keys
+      // saved elsewhere (payroll profiles, SMS credentials, GPS fence…).
+      // payroll_staff is owned by /api/payroll and never taken from here.
+      const incoming: Record<string, unknown> = { ...(body.settings as Record<string, unknown>) };
+      delete incoming.payroll_staff;
+      const { data: current } = await db.from("schools").select("settings").eq("id", schoolId).maybeSingle();
+      updateData.settings = {
+        ...((current?.settings as Record<string, unknown> | null) ?? {}),
+        ...incoming,
+      };
+    }
+
+    const { data, error } = await db
       .from("schools")
-      .update({ ...updateData, updated_at: new Date().toISOString() })
+      .update(updateData)
       .eq("id", schoolId)
       .select("*")
       .single();

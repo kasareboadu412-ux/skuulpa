@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedChild } from "./selected-child";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -45,6 +46,7 @@ interface DashboardData {
 }
 
 export default function ParentDashboard() {
+  const { selectedStudentId } = useSelectedChild();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -54,7 +56,8 @@ export default function ParentDashboard() {
         const studentsRes = await fetch("/api/parent/students");
         if (!studentsRes.ok) throw new Error("Failed to load students");
         const studentsData = await studentsRes.json();
-        const student = studentsData.students?.[0];
+        const kids = (studentsData.students ?? []) as Student[];
+        const student = kids.find((s) => s.id === selectedStudentId) ?? kids[0];
         if (!student) {
           setLoading(false);
           return;
@@ -104,7 +107,7 @@ export default function ParentDashboard() {
       }
     }
     fetchData();
-  }, []);
+  }, [selectedStudentId]);
 
   if (loading) {
     return (

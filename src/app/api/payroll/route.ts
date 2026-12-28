@@ -76,6 +76,22 @@ export async function POST(request: NextRequest) {
 
   if (configs.length === 0) return NextResponse.json({ error: "No staff payroll profiles configured" }, { status: 400 });
 
+  // Posting the same period twice would double the salary expenses.
+  const periodPrefix = `{"_payroll":true,"period":${JSON.stringify(String(period))},`;
+  const { data: alreadyPosted } = await db
+    .from("expenses")
+    .select("id")
+    .eq("school_id", schoolId)
+    .eq("category", "salary")
+    .like("description", `${periodPrefix.replace(/[%\\]/g, (c) => "\\" + c)}%`)
+    .limit(1);
+  if (alreadyPosted && alreadyPosted.length > 0) {
+    return NextResponse.json(
+      { error: `Payroll for ${period} has already been posted. Delete those salary expenses first to re-run it.` },
+      { status: 409 }
+    );
+  }
+
   const payslips = configs.map((c) => computePayslip(c, period));
   const payrollDate = `${month}-25`; // conventional payroll date: 25th of the month
 

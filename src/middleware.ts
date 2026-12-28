@@ -54,8 +54,10 @@ export async function middleware(request: NextRequest) {
 
   if (isPublicPath) {
     // If user is authenticated and visits auth pages, redirect to dashboard
-    if (user && pathname.startsWith("/auth/")) {
-      const destination = getDefaultRedirect(user.user_metadata?.role as string | undefined);
+    // (Only when the role is known — otherwise /auth ↔ /dashboard would loop.)
+    const authRole = user ? roleOf(user) : undefined;
+    if (user && authRole && pathname.startsWith("/auth/")) {
+      const destination = getDefaultRedirect(authRole);
       const url = request.nextUrl.clone();
       url.pathname = destination;
       return NextResponse.redirect(url);
@@ -76,7 +78,15 @@ export async function middleware(request: NextRequest) {
 
   // ─── Role-based route access control ───
   if (user && isProtectedRoute) {
-    const role = user.user_metadata?.role as string | undefined;
+    const role = roleOf(user);
+    if (!role) {
+      // No usable role: send to the home page rather than bouncing between
+      // protected routes forever.
+      const url = request.nextUrl.clone();
+      url.pathname = "/";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
     const hasAccess = hasRouteAccess(pathname, role);
 
     if (!hasAccess) {
@@ -88,6 +98,15 @@ export async function middleware(request: NextRequest) {
   }
 
   return supabaseResponse;
+}
+
+/**
+ * Role from server-controlled app_metadata, falling back to user_metadata for
+ * accounts created before roles were mirrored there.
+ */
+function roleOf(user: { app_metadata?: Record<string, unknown>; user_metadata?: Record<string, unknown> }): string | undefined {
+  const r = user.app_metadata?.role ?? user.user_metadata?.role;
+  return typeof r === "string" && r ? r : undefined;
 }
 
 /**

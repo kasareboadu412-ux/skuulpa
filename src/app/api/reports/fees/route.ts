@@ -36,11 +36,13 @@ export async function GET(request: NextRequest) {
     // Get all assignments scoped to this school in one query
     let assignmentsQuery = supabase
       .from("fee_assignments")
-      .select("id, amount_after_discount, fee_structure:fee_structures!inner(id, name, school_id, class_id), student:students!inner(id, first_name, last_name, school_id, class:classes(name))")
+      .select("id, amount_after_discount, fee_structure:fee_structures!inner(id, name, school_id, class_id), student:students!inner(id, first_name, last_name, school_id, class_id, class:classes(name))")
       .eq("fee_structure.school_id", schoolId);
 
     if (activeTermId) assignmentsQuery = assignmentsQuery.eq("term_id", activeTermId);
-    if (class_id) assignmentsQuery = assignmentsQuery.eq("fee_structure.class_id", class_id);
+    // Filter by the student's class (report rows are grouped by it); fee
+    // structures applied to a whole class often have no class_id of their own.
+    if (class_id) assignmentsQuery = assignmentsQuery.eq("student.class_id", class_id);
 
     const { data: allAssignments } = await assignmentsQuery;
 
