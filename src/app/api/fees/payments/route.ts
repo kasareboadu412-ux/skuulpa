@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
@@ -97,11 +97,17 @@ export async function POST(request: NextRequest) {
 
     let balanceBefore = 0;
     if (fee_assignment_id) {
+      // The fee being paid must be this student's.
       const { data: assignment } = await supabase
         .from("fee_assignments")
         .select("amount_after_discount")
         .eq("id", fee_assignment_id)
-        .single();
+        .eq("student_id", student_id)
+        .maybeSingle();
+
+      if (!assignment) {
+        return NextResponse.json({ error: "That fee is not assigned to this student" }, { status: 400 });
+      }
 
       if (assignment?.amount_after_discount) {
         // Only count confirmed payments to avoid inflating balance_before with pending ones

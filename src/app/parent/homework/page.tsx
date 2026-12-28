@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   BookOpen,
@@ -50,7 +51,7 @@ interface Student {
 
 export default function HomeworkPage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [homework, setHomework] = useState<HomeworkItem[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [subjectFilter, setSubjectFilter] = useState("all");
@@ -63,7 +64,6 @@ export default function HomeworkPage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");

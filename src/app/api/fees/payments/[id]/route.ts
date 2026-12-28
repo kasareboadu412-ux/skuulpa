@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -36,7 +36,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
@@ -55,8 +55,15 @@ export async function PATCH(
 
     if (!existing) return NextResponse.json({ error: "Payment not found" }, { status: 404 });
 
-    const updateData: Record<string, unknown> = { ...body };
-    if (body.status === "confirmed" && !body.verified_at) {
+    // Only status/reference/notes may change — never student, amount links, etc.
+    const updateData: Record<string, unknown> = {};
+    for (const k of ["status", "notes", "transaction_id", "momo_reference", "payment_method"]) {
+      if (body[k] !== undefined) updateData[k] = body[k];
+    }
+    if (updateData.status !== undefined && !["pending", "confirmed", "failed", "refunded"].includes(String(updateData.status))) {
+      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+    }
+    if (body.status === "confirmed") {
       updateData.verified_at = new Date().toISOString();
     }
 

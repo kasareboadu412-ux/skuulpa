@@ -811,7 +811,7 @@ function AssignPanel({
             onChange={(e) => setApplyDiscount(e.target.checked)}
             className="h-4 w-4"
           />
-          Apply sibling discount (10% per sibling, capped at 50%)
+          Apply sibling discount on tuition (the % set in Settings → Fee Settings)
         </label>
 
         {selectedFee && selectedClass && (

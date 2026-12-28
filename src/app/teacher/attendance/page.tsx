@@ -31,10 +31,10 @@ function GpsClockWidget() {
   useEffect(() => {
     (async () => {
       try {
-        const today = new Date().toISOString().split("T")[0];
-        const res = await fetch(`/api/teachers/attendance?date=${today}`);
+        // Own record only — /api/teachers/attendance lists every teacher.
+        const res = await fetch("/api/teachers/me");
         const data = await res.json();
-        const rec = (data.data ?? [])[0];
+        const rec = data.data?.today_attendance;
         if (rec) setTodayRecord({ clock_in_time: rec.clock_in_time, clock_out_time: rec.clock_out_time, is_late: rec.is_late });
       } catch { /* ignore */ }
     })();

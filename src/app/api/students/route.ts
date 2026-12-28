@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
+import { checkStudentLimit } from "@/lib/plan-limits";
+
+const CREATE_FIELDS = [
+  "first_name", "last_name", "dob", "class_id", "parent_primary_phone",
+  "parent_secondary_phone", "parent_email", "enrollment_date", "medical_info",
+  "profile_photo_url",
+] as const;
 import { ensureParentAccount } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
 import { generateAdmissionNumber } from "@/lib/admission";
@@ -47,7 +54,24 @@ export async function POST(request: NextRequest) {
 
   try {
     const supabase = await createSupabaseServerClient();
-    const body = await request.json();
+    const raw = await request.json();
+
+    // Only accept known columns — never school_id, parent_user_id, status, etc.
+    const body: Record<string, unknown> = {};
+    for (const k of CREATE_FIELDS) {
+      if (raw[k] !== undefined && raw[k] !== "") body[k] = raw[k];
+    }
+    for (const k of ["parent_primary_phone", "parent_secondary_phone"] as const) {
+      if (typeof body[k] === "string") body[k] = (body[k] as string).replace(/\s+/g, "");
+    }
+    body.admission_number = raw.admission_number;
+
+    if (body.class_id && !(await verifyClassBelongsToSchool(String(body.class_id), schoolId))) {
+      return NextResponse.json({ error: "Class not found" }, { status: 404 });
+    }
+
+    const limitError = await checkStudentLimit(schoolId);
+    if (limitError) return NextResponse.json({ error: limitError, code: "plan_limit" }, { status: 403 });
 
     // Auto-assign an admission number when none was provided.
     let admissionNumber =
@@ -71,7 +95,7 @@ export async function POST(request: NextRequest) {
     let parentLogin: { phone: string; pin: string } | null = null;
     const parentPhone = (data as { parent_primary_phone: string | null }).parent_primary_phone;
     if (parentPhone) {
-      const parentName = `${(data as { first_name: string }).first_name} ${(data as { last_name: string }).last_name}`;
+      const parentName = `Parent of ${(data as { first_name: string }).first_name} ${(data as { last_name: string }).last_name}`;
       const result = await ensureParentAccount(parentPhone, parentName);
       if (result.userId) {
         const admin = getServiceClient();

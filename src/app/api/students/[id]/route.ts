@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
+import { ensureParentAccount, normalizeParentPhone } from "@/lib/parent-account";
+import { checkStudentLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
 
@@ -79,7 +81,7 @@ export async function PATCH(
     // Verify the student belongs to this school
     const { data: existing } = await supabase
       .from("students")
-      .select("id")
+      .select("id, first_name, last_name, status, parent_primary_phone")
       .eq("id", id)
       .eq("school_id", schoolId)
       .maybeSingle();
@@ -93,6 +95,31 @@ export async function PATCH(
     for (const [key, value] of Object.entries(body)) {
       if (ALLOWED_UPDATE_FIELDS.has(key)) update[key] = value;
     }
+    for (const k of ["parent_primary_phone", "parent_secondary_phone"] as const) {
+      if (typeof update[k] === "string") update[k] = normalizeParentPhone(update[k] as string);
+    }
+
+    if (update.class_id && !(await verifyClassBelongsToSchool(String(update.class_id), schoolId))) {
+      return NextResponse.json({ error: "Class not found" }, { status: 404 });
+    }
+
+    const prev = existing as { first_name: string; last_name: string; status: string; parent_primary_phone: string | null };
+
+    // Re-activating a student counts against the plan's student limit.
+    if (update.status === "active" && prev.status !== "active") {
+      const limitError = await checkStudentLimit(schoolId);
+      if (limitError) return NextResponse.json({ error: limitError, code: "plan_limit" }, { status: 403 });
+    }
+
+    // New primary parent phone → link the student to that parent's login, so
+    // the new parent can sign in and the old parent's login stops seeing them.
+    let parentLogin: { phone: string; pin: string } | null = null;
+    const newPhone = typeof update.parent_primary_phone === "string" ? update.parent_primary_phone : null;
+    if (newPhone && newPhone !== normalizeParentPhone(prev.parent_primary_phone ?? "")) {
+      const result = await ensureParentAccount(newPhone, `Parent of ${prev.first_name} ${prev.last_name}`);
+      update.parent_user_id = result.userId;
+      if (result.created && result.pin) parentLogin = { phone: newPhone, pin: result.pin };
+    }
 
     const { data, error } = await supabase
       .from("students")
@@ -103,7 +130,7 @@ export async function PATCH(
       .single();
 
     if (error) return NextResponse.json({ error: "Failed to update student" }, { status: 400 });
-    return NextResponse.json({ data });
+    return NextResponse.json({ data, parent_login: parentLogin });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

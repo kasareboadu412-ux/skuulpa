@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
@@ -60,10 +60,16 @@ export async function POST(request: NextRequest) {
     }
 
     if (is_current) {
-      await supabase
-        .from("terms")
-        .update({ is_current: false })
-        .eq("academic_year_id", academic_year_id);
+      // Exactly one current term per school (across all academic years);
+      // fee auto-billing looks it up with maybeSingle().
+      const { data: years } = await supabase
+        .from("academic_years")
+        .select("id")
+        .eq("school_id", schoolId);
+      const yearIds = (years ?? []).map((y: { id: string }) => y.id);
+      if (yearIds.length > 0) {
+        await supabase.from("terms").update({ is_current: false }).in("academic_year_id", yearIds);
+      }
     }
 
     const { data, error } = await supabase

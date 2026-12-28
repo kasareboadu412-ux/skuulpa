@@ -26,6 +26,18 @@ export function normalizeParentPhone(phone: string): string {
 }
 
 /**
+ * The auth password stored for a parent PIN.
+ *
+ * Supabase Auth rejects passwords shorter than 6 characters by default, so a
+ * bare 4-digit PIN can't be the password. Parents still type only their PIN;
+ * the server maps it to this value. Accounts created before this change used
+ * the bare PIN, which the login route still accepts.
+ */
+export function parentPinPassword(pin: string): string {
+  return `skuulr-pin:${pin}`;
+}
+
+/**
  * Ensure a parent login account exists for the given phone number.
  *
  * Parents log in with phone + PIN. Under the hood each parent is a Supabase
@@ -71,9 +83,10 @@ export async function ensureParentAccount(
 
   const { data, error } = await db.auth.admin.createUser({
     email,
-    password: pin,
+    password: parentPinPassword(pin),
     email_confirm: true,
     user_metadata: { role: "parent", name, phone: normalized },
+    app_metadata: { role: "parent" },
   });
 
   if (error || !data?.user) {

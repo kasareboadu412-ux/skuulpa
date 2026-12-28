@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -65,9 +65,37 @@ export async function POST(request: NextRequest) {
 
     if (!student) return NextResponse.json({ error: "Student not found" }, { status: 404 });
 
+    const TYPES = ["star", "warning", "incident"];
+    if (!TYPES.includes(body.type)) {
+      return NextResponse.json({ error: "type must be star, warning or incident" }, { status: 400 });
+    }
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    if (!title && !description) {
+      return NextResponse.json({ error: "Add a title or a description" }, { status: 400 });
+    }
+
+    // The note is always recorded against the signed-in staff member.
+    const { data: me } = await getServiceClient()
+      .from("teachers").select("id").eq("user_id", auth.userId).eq("school_id", schoolId)
+      .order("created_at", { ascending: true }).limit(1).maybeSingle();
+
+    const shared = body.shared_with_parent !== false;
+    const row = {
+      student_id,
+      teacher_id: (me as { id: string } | null)?.id ?? null,
+      type: body.type,
+      title: title || null,
+      // description is NOT NULL in the database; a quick note may only have a title.
+      description: description || title,
+      date: typeof body.date === "string" && body.date ? body.date : new Date().toISOString().split("T")[0],
+      shared_with_parent: shared,
+      shared_at: shared ? new Date().toISOString() : null,
+    };
+
     const { data, error } = await supabase
       .from("behavior_logs")
-      .insert([body])
+      .insert([row])
       .select("*, student:students(*, class:classes(*)), teacher:teachers(*)")
       .single();
 

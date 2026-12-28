@@ -17,13 +17,45 @@ export type SuperAdminAuthContext = {
   userId: string;
 };
 
+const STAFF_ROLES = new Set(["proprietor", "admin", "teacher"]);
+
+type AuthUserLike = {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  app_metadata?: Record<string, unknown> | null;
+  user_metadata?: Record<string, unknown> | null;
+};
+
+/**
+ * Resolve a user's role.
+ *
+ * `app_metadata` can only be written with the service-role key, so it is the
+ * trusted source. `user_metadata` is writable by the user themselves
+ * (supabase.auth.updateUser({ data })) and is only used as a fallback for
+ * accounts created before roles were mirrored into app_metadata.
+ */
+export function resolveRole(user: AuthUserLike): string {
+  const appRole = user.app_metadata?.role;
+  if (typeof appRole === "string" && appRole) return appRole;
+  const metaRole = user.user_metadata?.role;
+  return typeof metaRole === "string" ? metaRole : "";
+}
+
+/**
+ * Parents sign in with a synthetic email: parent_<phone>@skuulr.parent
+ * (accounts made before the Skooly → Skuulr rename use @skooly.parent).
+ */
+const PARENT_EMAIL_RE = /^parent_(.+)@(?:skuulr|skooly)\.parent$/i;
+
 /**
  * Require an authenticated staff user (proprietor, admin, teacher).
  * Returns context with their school_id, or a 401/403 Response.
  *
- * School_id resolution order:
- *  1. user_metadata.school_id (set on registration)
- *  2. teachers table lookup (fallback for older accounts)
+ * The school is always resolved from the user's `teachers` row (written only
+ * by the server), never from user-editable metadata, so a user cannot point
+ * themselves at another school. Suspended/terminated staff and suspended or
+ * disabled schools are refused.
  */
 export async function requireStaff(): Promise<StaffAuthContext | NextResponse> {
   const user = await getCurrentUser();
@@ -31,28 +63,76 @@ export async function requireStaff(): Promise<StaffAuthContext | NextResponse> {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const role = (user.user_metadata?.role as string) || "";
-  if (role === "parent" || !role) {
+  const role = resolveRole(user);
+  if (!STAFF_ROLES.has(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  let schoolId = user.user_metadata?.school_id as string | undefined;
+  const db = getServiceClient();
+  const { data: teacher } = await db
+    .from("teachers")
+    .select("school_id, status, school:schools(status)")
+    .eq("user_id", user.id)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
 
-  if (!schoolId) {
-    const db = getServiceClient();
-    const { data: teacher } = await db
-      .from("teachers")
-      .select("school_id")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    schoolId = (teacher as { school_id: string } | null)?.school_id ?? undefined;
-  }
+  const row = teacher as {
+    school_id: string | null;
+    status: string | null;
+    school: { status: string | null } | { status: string | null }[] | null;
+  } | null;
 
-  if (!schoolId) {
+  const schoolId = row?.school_id ?? undefined;
+  if (!row || !schoolId) {
     return NextResponse.json({ error: "No school associated with your account" }, { status: 403 });
   }
 
+  if (row.status === "suspended" || row.status === "terminated") {
+    return NextResponse.json(
+      { error: "Your account has been deactivated. Please contact your school administrator.", code: "staff_inactive" },
+      { status: 403 }
+    );
+  }
+
+  const school = Array.isArray(row.school) ? row.school[0] : row.school;
+  if (school?.status === "suspended" || school?.status === "disabled") {
+    return NextResponse.json(
+      { error: "This school's account is suspended. Please contact Skuulr support.", code: "school_suspended" },
+      { status: 403 }
+    );
+  }
+
+  // Mirror role + school into app_metadata for accounts created before that
+  // was done at sign-up, so RLS and later requests use the trusted copy.
+  if (user.app_metadata?.role !== role || user.app_metadata?.school_id !== schoolId) {
+    try {
+      await db.auth.admin.updateUserById(user.id, {
+        app_metadata: { ...(user.app_metadata ?? {}), role, school_id: schoolId },
+      });
+    } catch {
+      /* best effort */
+    }
+  }
+
   return { userId: user.id, schoolId, role };
+}
+
+/** True when the staff member may manage school-wide data (not plain teachers). */
+export function isSchoolAdmin(role: string): boolean {
+  return role === "proprietor" || role === "admin";
+}
+
+/**
+ * Require a proprietor/admin of a school. Teachers get a 403.
+ */
+export async function requireSchoolAdmin(): Promise<StaffAuthContext | NextResponse> {
+  const auth = await requireStaff();
+  if (auth instanceof NextResponse) return auth;
+  if (!isSchoolAdmin(auth.role)) {
+    return NextResponse.json({ error: "Only a school admin can do this" }, { status: 403 });
+  }
+  return auth;
 }
 
 /**
@@ -79,6 +159,10 @@ export async function requireStaffModule(
 /**
  * Require an authenticated parent user.
  * Returns context with their phone number, or a 401/403 Response.
+ *
+ * The phone is taken from the parent's synthetic login email (set by the
+ * server and not changeable without confirming the new address), never from
+ * user-editable metadata.
  */
 export async function requireParent(): Promise<ParentAuthContext | NextResponse> {
   const user = await getCurrentUser();
@@ -86,15 +170,12 @@ export async function requireParent(): Promise<ParentAuthContext | NextResponse>
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const role = user.user_metadata?.role as string | undefined;
-  if (role !== "parent") {
+  if (resolveRole(user) !== "parent") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const parentPhone = (user.phone || (user.user_metadata?.phone as string | undefined))?.replace(
-    /\s+/g,
-    ""
-  );
+  const fromEmail = user.email?.match(PARENT_EMAIL_RE)?.[1] ?? null;
+  const parentPhone = (fromEmail || user.phone || "").replace(/\s+/g, "");
   if (!parentPhone) {
     return NextResponse.json({ error: "No phone number associated with account" }, { status: 400 });
   }
@@ -189,4 +270,10 @@ export async function verifyClassBelongsToSchool(
     .eq("school_id", schoolId)
     .maybeSingle();
   return !!data;
+}
+
+/** 403 response unless the staff context is an owner/admin; null when allowed. */
+export function forbidUnlessAdmin(auth: { role: string }): NextResponse | null {
+  if (isSchoolAdmin(auth.role)) return null;
+  return NextResponse.json({ error: "Only the school owner or an admin can do this." }, { status: 403 });
 }

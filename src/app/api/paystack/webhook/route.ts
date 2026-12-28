@@ -12,6 +12,10 @@ export const runtime = "nodejs";
  */
 export async function POST(request: NextRequest) {
   const secretKey = process.env.PAYSTACK_SECRET_KEY ?? "";
+  if (!secretKey) {
+    // Without a key anyone could compute a "valid" signature over "".
+    return NextResponse.json({ error: "Payments are not configured" }, { status: 501 });
+  }
 
   const body = await request.text();
   const signature = request.headers.get("x-paystack-signature") ?? "";
@@ -22,7 +26,10 @@ export async function POST(request: NextRequest) {
     .update(body)
     .digest("hex");
 
-  if (signature !== expectedSig) {
+  const sigOk =
+    signature.length === expectedSig.length &&
+    crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig));
+  if (!sigOk) {
     console.error("Paystack webhook: invalid signature");
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
@@ -35,7 +42,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ received: true });
     }
 
-    const { metadata, amount } = event.data;
+    const { metadata, amount, reference, currency } = event.data;
     const { school_id, plan_id, billing } = metadata ?? {};
 
     if (!school_id || !plan_id) {
@@ -58,6 +65,25 @@ export async function POST(request: NextRequest) {
     }
 
     const planObj = plan as { id: string; code: string; price_monthly: number; price_yearly: number };
+
+    // The amount charged must cover the plan price for the chosen billing.
+    const expectedPesewas = Math.round(
+      Number(billing === "yearly" ? planObj.price_yearly : planObj.price_monthly) * 100
+    );
+    if ((currency && currency !== "GHS") || Number(amount) < expectedPesewas) {
+      console.error("Paystack webhook: amount/currency mismatch", { amount, currency, expectedPesewas, plan_id });
+      return NextResponse.json({ received: true });
+    }
+
+    // Paystack retries webhooks: process each transaction reference once.
+    if (reference) {
+      const { data: seen } = await db
+        .from("invoices")
+        .select("id")
+        .eq("momo_reference", String(reference))
+        .maybeSingle();
+      if (seen) return NextResponse.json({ received: true, duplicate: true });
+    }
 
     // Calculate period dates.
     const now = new Date();
@@ -112,6 +138,7 @@ export async function POST(request: NextRequest) {
       period_end: periodEnd.toISOString().split("T")[0],
       paid_at: now.toISOString(),
       invoice_number: invoiceNum,
+      momo_reference: reference ? String(reference) : null,
     });
 
     console.log(`Paystack webhook: school ${school_id} upgraded to ${planObj.code}`);

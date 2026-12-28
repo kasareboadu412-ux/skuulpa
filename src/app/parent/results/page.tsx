@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   ClipboardList,
@@ -75,7 +76,7 @@ function getGrade(percentage: number): { letter: string; color: string } {
 
 export default function ResultsPage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [reportCards, setReportCards] = useState<ReportCard[]>([]);
   const [subjectScores, setSubjectScores] = useState<SubjectScores[]>([]);
   const [selectedTermId, setSelectedTermId] = useState("all");
@@ -88,7 +89,6 @@ export default function ResultsPage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");

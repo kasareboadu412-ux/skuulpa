@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
@@ -39,9 +39,17 @@ export async function POST(request: NextRequest) {
     const supabase = await createSupabaseServerClient();
     const body = await request.json();
 
+    const fields: Record<string, unknown> = { ...body };
+    for (const k of ["school_id", "id", "created_at"]) delete fields[k];
+    if (fields.teacher_id) {
+      const { data: t } = await supabase
+        .from("teachers").select("id").eq("id", fields.teacher_id).eq("school_id", schoolId).maybeSingle();
+      if (!t) return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
+    }
+
     const { data, error } = await supabase
       .from("classes")
-      .insert([{ ...body, school_id: schoolId }])
+      .insert([{ ...fields, school_id: schoolId }])
       .select("*, school:schools(*), academic_year:academic_years(*)")
       .single();
 

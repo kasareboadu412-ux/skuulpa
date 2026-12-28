@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
 // POST: called by the registration flow immediately after account creation
 // to seed default academic year, terms, and classes.
 export async function POST(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
@@ -20,9 +20,20 @@ export async function POST(request: NextRequest) {
     const db = getServiceClient();
 
     // Update the school record (already created during registration)
+    // Registration already creates the academic year + terms; running setup
+    // again must not create a second "current" year and term.
+    const { count: existingYears } = await db
+      .from("academic_years")
+      .select("id", { count: "exact", head: true })
+      .eq("school_id", schoolId);
+    if ((existingYears ?? 0) > 0) {
+      return NextResponse.json({ error: "This school is already set up." }, { status: 409 });
+    }
+    void short_code; // short_code is fixed at registration (it is the public admission code)
+
     const { data: school, error: schoolError } = await db
       .from("schools")
-      .update({ name, short_code: short_code ?? null, address: address ?? null, phone: phone ?? null, email: email ?? null, settings: settings ?? {} })
+      .update({ name, address: address ?? null, phone: phone ?? null, email: email ?? null, settings: settings ?? {} })
       .eq("id", schoolId)
       .select("*")
       .single();

@@ -227,6 +227,7 @@ function SubscriptionModal({
   const [student, setStudent] = useState<StudentSearchRow | null>(null);
   const [routeId, setRouteId] = useState("");
   const [stopId, setStopId] = useState("none");
+  const [zoneName, setZoneName] = useState("");
   const [tripType, setTripType] = useState("round_trip");
   const [frequency, setFrequency] = useState("termly");
   const [startDate, setStartDate] = useState(() => new Date().toISOString().split("T")[0]);
@@ -235,7 +236,7 @@ function SubscriptionModal({
 
   useEffect(() => {
     if (!open) {
-      setSearch(""); setResults([]); setStudent(null); setRouteId(""); setStopId("none");
+      setSearch(""); setResults([]); setStudent(null); setRouteId(""); setStopId("none"); setZoneName("");
       setTripType("round_trip"); setFrequency("termly"); setEndDate("");
       setStartDate(new Date().toISOString().split("T")[0]);
     }
@@ -258,10 +259,12 @@ function SubscriptionModal({
 
   const selectedRoute = routes.find((r) => r.id === routeId);
   const stops = selectedRoute?.bus_stops ?? [];
+  const routeZones = (selectedRoute?.zones ?? []).filter((z) => z.zone_name);
 
   const handleSave = async () => {
     if (!student) { toast.error("Select a student"); return; }
     if (!routeId) { toast.error("Select a route"); return; }
+    if (routeZones.length > 1 && !zoneName) { toast.error("Select a zone"); return; }
     setSaving(true);
     try {
       const res = await fetch("/api/bus/subscriptions", {
@@ -271,6 +274,7 @@ function SubscriptionModal({
           student_id: student.id,
           bus_route_id: routeId,
           stop_id: stopId === "none" ? null : stopId,
+          zone_name: zoneName || (routeZones.length === 1 ? routeZones[0].zone_name : null),
           trip_type: tripType,
           billing_frequency: frequency,
           start_date: startDate,
@@ -331,16 +335,31 @@ function SubscriptionModal({
               </div>
               <div className="space-y-2">
                 <Label>Route</Label>
-                <Select value={routeId} onValueChange={(v) => { setRouteId(v); setStopId("none"); }}>
+                <Select value={routeId} onValueChange={(v) => { setRouteId(v); setStopId("none"); setZoneName(""); }}>
                   <SelectTrigger><SelectValue placeholder="Select route" /></SelectTrigger>
                   <SelectContent>
                     {routes.filter((r) => r.is_active).map((r) => (<SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>))}
                   </SelectContent>
                 </Select>
               </div>
+              {routeZones.length > 1 && (
+                <div className="space-y-2">
+                  <Label>Zone</Label>
+                  <Select value={zoneName} onValueChange={setZoneName}>
+                    <SelectTrigger><SelectValue placeholder="Where is the child picked up?" /></SelectTrigger>
+                    <SelectContent>
+                      {routeZones.map((z) => (
+                        <SelectItem key={z.zone_name} value={z.zone_name}>
+                          {z.zone_name} — {formatCurrency(z.fee)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               {stops.length > 0 && (
                 <div className="space-y-2">
-                  <Label>Stop / Zone</Label>
+                  <Label>Stop</Label>
                   <Select value={stopId} onValueChange={setStopId}>
                     <SelectTrigger><SelectValue placeholder="Pick a stop" /></SelectTrigger>
                     <SelectContent>

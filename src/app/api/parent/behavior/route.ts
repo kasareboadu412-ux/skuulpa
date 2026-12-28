@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
 
     const { data: rawLogs, error: bError } = await supabase
       .from("behavior_logs")
-      .select("id, type, description, date, shared_with_parent, shared_at, created_at, teacher:teacher_id(id, first_name, last_name)")
+      .select("id, type, title, description, date, shared_with_parent, shared_at, created_at, teacher:teacher_id(id, first_name, last_name)")
       .eq("student_id", studentId)
       .eq("shared_with_parent", true)
       .order("date", { ascending: false })

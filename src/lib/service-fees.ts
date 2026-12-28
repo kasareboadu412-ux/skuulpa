@@ -155,9 +155,9 @@ export async function removeUnpaidServiceFees(
   for (const a of (assignments ?? []) as unknown as Row[]) {
     const fs = Array.isArray(a.fee_structure) ? a.fee_structure[0] : a.fee_structure;
     if (!fs || fs.category !== category || fs.school_id !== schoolId) continue;
-    const hasPayment = (a.fee_payments ?? []).some(
-      (p) => p.status === "confirmed" || p.status === "partial"
-    );
+    // Any payment row (confirmed, pending, refunded…) still references the
+    // assignment, and deleting it would fail on the foreign key — keep it.
+    const hasPayment = (a.fee_payments ?? []).some((p) => p.status !== "failed");
     if (!hasPayment) toDelete.push(a.id);
   }
 

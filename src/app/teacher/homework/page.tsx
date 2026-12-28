@@ -35,12 +35,14 @@ interface TeacherMe {
   teacher: { id: string };
   owned_classes: Array<ClassOption>;
   subject_assignments: Array<{ class?: ClassOption | null; subject?: SubjectOption | null }>;
+  class_subjects?: Record<string, SubjectOption[]>;
 }
 
 export default function TeacherHomeworkPage() {
   const [homework, setHomework] = useState<Homework[]>([]);
   const [classes, setClasses] = useState<ClassOption[]>([]);
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
+  const [classSubjects, setClassSubjects] = useState<Record<string, SubjectOption[]>>({});
   const [teacherId, setTeacherId] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [showDialog, setShowDialog] = useState(false);
@@ -71,6 +73,7 @@ export default function TeacherHomeworkPage() {
       });
       setClasses(Array.from(classMap.values()));
       setSubjects(Array.from(subjectMap.values()));
+      setClassSubjects(me.class_subjects ?? {});
 
       const hRes = await fetch(`/api/homework?teacher_id=${me.teacher.id}`);
       const hJson = await hRes.json();
@@ -119,6 +122,8 @@ export default function TeacherHomeworkPage() {
   if (loading) {
     return <div className="p-6 space-y-4"><div className="h-8 bg-gray-200 rounded w-48 animate-pulse" /><div className="h-64 bg-gray-100 rounded-xl animate-pulse" /></div>;
   }
+
+  const subjectOptions = form.class_id ? (classSubjects[form.class_id] ?? []) : subjects;
 
   return (
     <div className="p-6 space-y-6">
@@ -185,14 +190,14 @@ export default function TeacherHomeworkPage() {
                   </SelectContent>
                 </Select>
               </div>
-              {subjects.length > 0 && (
+              {subjectOptions.length > 0 && (
                 <div className="space-y-2">
                   <Label>Subject (optional)</Label>
                   <Select value={form.subject_id || "none"} onValueChange={(v) => setForm({ ...form, subject_id: v === "none" ? "" : v })}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">No subject</SelectItem>
-                      {subjects.map((s) => (<SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>))}
+                      {subjectOptions.map((s) => (<SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>))}
                     </SelectContent>
                   </Select>
                 </div>

@@ -1,5 +1,7 @@
 "use client";
 
+import { toArkeselPhone } from "@/lib/arkesel";
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   Ellipsis,
@@ -43,6 +45,7 @@ interface Student {
 interface BehaviorLog {
   id: string;
   type: string | null;
+  title?: string | null;
   description: string | null;
   date: string;
   shared_with_parent: boolean;
@@ -57,7 +60,7 @@ interface BehaviorSummary {
 
 export default function MorePage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [behaviorLogs, setBehaviorLogs] = useState<BehaviorLog[]>([]);
   const [behaviorSummary, setBehaviorSummary] = useState<BehaviorSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,7 +72,6 @@ export default function MorePage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");
@@ -299,7 +301,8 @@ export default function MorePage() {
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    {log.description}
+                    {log.title && <span className="font-medium block">{log.title}</span>}
+                    {log.description !== log.title && log.description}
                   </p>
                   {log.teacher && (
                     <p className="text-xs text-muted-foreground">
@@ -366,7 +369,7 @@ export default function MorePage() {
           <div className="flex gap-2">
             {school?.phone && (
               <a
-                href={`https://wa.me/${school.phone.replace(/[^0-9]/g, "")}`}
+                href={`https://wa.me/${toArkeselPhone(school.phone)}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1"

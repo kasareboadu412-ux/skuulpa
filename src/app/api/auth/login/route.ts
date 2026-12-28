@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { ensureParentAccount, parentPinPassword } from "@/lib/parent-account";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
 
 export const runtime = "nodejs";
@@ -98,7 +100,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
   }
 
   // ─── Check user role — must be staff ───
-  const role = user.user_metadata?.role as string | undefined;
+  const role = resolveRole(user) || undefined;
 
   if (!role || role === "parent") {
     // This user exists but is a parent — redirect to parent flow
@@ -107,6 +109,25 @@ async function handleStaffLogin(body: Record<string, unknown>) {
       { error: "This account is registered as a parent. Please use the Parent Login option." },
       { status: 403 }
     );
+  }
+
+  // ─── Refuse staff of suspended/disabled schools ───
+  {
+    const { data: staffRow } = await getServiceClient()
+      .from("teachers")
+      .select("school:schools(status)")
+      .eq("user_id", user.id)
+      .limit(1)
+      .maybeSingle();
+    const schoolRaw = (staffRow as { school: { status: string | null } | { status: string | null }[] | null } | null)?.school;
+    const schoolStatus = (Array.isArray(schoolRaw) ? schoolRaw[0] : schoolRaw)?.status;
+    if (schoolStatus === "suspended" || schoolStatus === "disabled") {
+      await supabase.auth.signOut();
+      return NextResponse.json(
+        { error: "This school's account is suspended. Please contact Skuulr support." },
+        { status: 403 }
+      );
+    }
   }
 
   // ─── Fetch profile based on role ───
@@ -246,10 +267,72 @@ async function handleParentLogin(body: Record<string, unknown>) {
 
   const supabase = await createSupabaseServerClient();
 
-  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-    email: parentEmail,
-    password: pin as string,
-  });
+  // The school may have saved the number as 024…, +23324… or 23324…; find the
+  // family's actual login account whichever way it was typed.
+  const digits = phoneStr.replace(/\D/g, "");
+  const local = digits.startsWith("233") ? "0" + digits.slice(3) : digits.startsWith("0") ? digits : "0" + digits;
+  const variants = Array.from(new Set([phoneStr, local, "+233" + local.slice(1), "233" + local.slice(1)]));
+  const quoted = variants.map((v) => `"${v.replace(/"/g, "")}"`).join(",");
+  const admin = getServiceClient();
+  const { data: linked } = await admin
+    .from("students")
+    .select("parent_user_id")
+    .or(`parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`)
+    .not("parent_user_id", "is", null)
+    .limit(1)
+    .maybeSingle();
+  let knownEmail: string | null = null;
+  const linkedId = (linked as { parent_user_id: string | null } | null)?.parent_user_id;
+  if (linkedId) {
+    const { data: u } = await admin.auth.admin.getUserById(linkedId);
+    knownEmail = u?.user?.email ?? null;
+  }
+
+  // Current accounts store a derived password; older ones the bare PIN, and
+  // the oldest use the pre-rename @skooly.parent domain.
+  const emails = knownEmail ? [knownEmail] : [parentEmail, `parent_${phoneStr}@skooly.parent`];
+  const attempts = emails.flatMap((email) => [
+    { email, password: parentPinPassword(pin) },
+    { email, password: pin },
+  ]);
+  let authData: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["data"] = { user: null, session: null };
+  let authError: unknown = new Error("not attempted");
+  for (const creds of attempts) {
+    const res = await supabase.auth.signInWithPassword(creds);
+    if (!res.error) {
+      authData = res.data;
+      authError = null;
+      break;
+    }
+  }
+
+  // Families enrolled while parent-account creation was broken have students
+  // but no login. Create it now, on the default PIN (the phone's last 4
+  // digits) — exactly the account enrolment should have made.
+  if (authError && !linkedId && pin === local.slice(-4)) {
+    const { data: orphans } = await admin
+      .from("students")
+      .select("id, first_name, last_name, parent_primary_phone, parent_secondary_phone")
+      .eq("status", "active")
+      .is("parent_user_id", null)
+      .or(`parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`);
+    const kids = (orphans ?? []) as Array<{ id: string; first_name: string; last_name: string; parent_primary_phone: string | null; parent_secondary_phone: string | null }>;
+    if (kids.length > 0) {
+      const stored = variants.find((v) => kids.some((k) => k.parent_primary_phone === v || k.parent_secondary_phone === v)) ?? local;
+      const made = await ensureParentAccount(stored, `Parent of ${kids[0].first_name} ${kids[0].last_name}`);
+      if (made.userId) {
+        await admin.from("students").update({ parent_user_id: made.userId }).in("id", kids.map((k) => k.id));
+        const { data: u } = await admin.auth.admin.getUserById(made.userId);
+        if (u?.user?.email) {
+          const res = await supabase.auth.signInWithPassword({ email: u.user.email, password: parentPinPassword(pin) });
+          if (!res.error) {
+            authData = res.data;
+            authError = null;
+          }
+        }
+      }
+    }
+  }
 
   if (authError) {
     return NextResponse.json(
@@ -268,7 +351,7 @@ async function handleParentLogin(body: Record<string, unknown>) {
   }
 
   // ─── Verify role is parent ───
-  const role = user.user_metadata?.role as string | undefined;
+  const role = resolveRole(user) || undefined;
 
   if (role !== "parent") {
     await supabase.auth.signOut();

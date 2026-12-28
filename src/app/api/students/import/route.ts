@@ -5,6 +5,7 @@ import { ensureParentAccount } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
 import { generateAdmissionNumber } from "@/lib/admission";
 import { getCurrentTermId } from "@/lib/service-fees";
+import { checkStudentLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
 
@@ -106,6 +107,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Please import at most 500 students at a time" }, { status: 400 });
     }
 
+    const limitError = await checkStudentLimit(schoolId, rows.length);
+    if (limitError) return NextResponse.json({ error: limitError, code: "plan_limit" }, { status: 403 });
+
     const db = getServiceClient();
 
     // Class lookup by lowercased name.
@@ -175,14 +179,15 @@ export async function POST(request: NextRequest) {
       // Parent login + current-term class fees (best effort).
       let parentPin: string | null = null;
       try {
-        const parent = await ensureParentAccount(phone, name);
+        const parent = await ensureParentAccount(phone, `Parent of ${name}`);
         if (parent.userId) {
           await db.from("students").update({ parent_user_id: parent.userId }).eq("id", student.id);
           if (parent.created && parent.pin) parentPin = parent.pin;
         }
       } catch { /* ignore parent provisioning errors */ }
 
-      try { await applyCurrentTermClassFees(schoolId, student.id, classId); } catch { /* ignore */ }
+      // Imported students were already enrolled, so no mid-term pro-rating.
+      try { await applyCurrentTermClassFees(schoolId, student.id, classId, { prorate: false }); } catch { /* ignore */ }
 
       // Previous-term balances carried forward, per category.
       let balanceAdded = 0;

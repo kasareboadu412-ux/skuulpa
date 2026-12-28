@@ -104,6 +104,18 @@ export async function POST(request: NextRequest) {
 
     const SCHOOL_START = settings.school_start_time as string ?? "07:30:00";
 
+    if (type === "out" && !existing?.clock_in_time) {
+      return NextResponse.json({ error: "You have not clocked in today." }, { status: 400 });
+    }
+    if (type === "in" && existing?.clock_in_time) {
+      // Keep the first clock-in; a second tap must not overwrite it (and
+      // must not turn an on-time arrival into a late one).
+      return NextResponse.json(
+        { error: `You already clocked in today at ${String(existing.clock_in_time).slice(0, 5)}.`, data: existing },
+        { status: 409 }
+      );
+    }
+
     if (existing) {
       const updateData: Record<string, unknown> = {};
       if (type === "in") {

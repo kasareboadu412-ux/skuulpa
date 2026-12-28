@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
 
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
 
     let query = supabase
       .from("schemes_of_work")
-      .select("*, class:classes!inner(id, name, school_id), subject:subjects(*), term:terms(*), lesson_notes(count)")
+      .select("*, class:classes!inner(id, name, school_id), subject:subjects(*), term:terms(*), teacher:teachers(id, first_name, last_name), lesson_notes(count)")
       .eq("class.school_id", schoolId)
       .order("week_number", { ascending: true });
 
@@ -57,9 +58,21 @@ export async function POST(request: NextRequest) {
 
     if (!classRow) return NextResponse.json({ error: "Class not found" }, { status: 404 });
 
+    const refError = await checkSchoolRefs(schoolId, body);
+    if (refError) return NextResponse.json({ error: refError }, { status: 404 });
+    if (body.status !== undefined && !["draft", "published"].includes(body.status)) {
+      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+    }
+
+    const row = {
+      ...pick(body, ["title", "subject_id", "term_id", "week_number", "topics_covered", "objectives", "status"]),
+      class_id,
+      teacher_id: await myTeacherId(auth.userId, schoolId),
+    };
+
     const { data, error } = await supabase
       .from("schemes_of_work")
-      .insert([body])
+      .insert([row])
       .select("*, class:classes(*), subject:subjects(*), term:terms(*)")
       .single();
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { toArkeselPhone } from "@/lib/arkesel";
+import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
   Wallet,
@@ -86,7 +88,7 @@ interface CategoryTotal {
 
 export default function FeesPage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const { selectedStudentId, setSelectedStudentId } = useSelectedChild();
   const [feeAssignments, setFeeAssignments] = useState<FeeAssignment[]>([]);
   const [payments, setPayments] = useState<FeePayment[]>([]);
   const [summary, setSummary] = useState<{
@@ -114,7 +116,6 @@ export default function FeesPage() {
         const data = await res.json();
         if (data.students?.length > 0) {
           setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
         }
       } catch {
         toast.error("Failed to load students");
@@ -412,7 +413,7 @@ function PayInfoModal({
   onClose: () => void;
 }) {
   const phone = school?.phone ?? null;
-  const waPhone = phone ? phone.replace(/[^0-9]/g, "") : null;
+  const waPhone = phone ? toArkeselPhone(phone) : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

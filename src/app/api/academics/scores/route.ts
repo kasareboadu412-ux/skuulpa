@@ -34,6 +34,15 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/** Validate one score against the assessment's maximum (blank = not scored). */
+function scoreError(score: unknown, max: number): string | null {
+  if (score === undefined || score === null || score === "") return null;
+  const n = Number(score);
+  if (!Number.isFinite(n) || n < 0) return "Scores must be zero or more";
+  if (max > 0 && n > max) return `A score of ${n} is above this assessment's maximum of ${max}`;
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   const auth = await requireStaffModule("academics");
   if (auth instanceof NextResponse) return auth;
@@ -60,6 +69,13 @@ export async function POST(request: NextRequest) {
 
       if (!assessment) return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
 
+      const max = Number((assessment as { max_score: number | null }).max_score ?? 0);
+      for (const s of scores as Array<{ student_id?: string; score?: unknown }>) {
+        const err = scoreError(s.score, max);
+        if (!s.student_id) return NextResponse.json({ error: "Each score needs a student_id" }, { status: 400 });
+        if (err) return NextResponse.json({ error: err }, { status: 400 });
+      }
+
       const validatedScores = scores.map((s: { student_id: string; score?: number; remarks?: string }) => ({
         assessment_id,
         student_id: s.student_id,
@@ -85,12 +101,14 @@ export async function POST(request: NextRequest) {
     // Verify assessment belongs to this school
     const { data: assessment } = await supabase
       .from("assessments")
-      .select("id, class:classes!inner(school_id)")
+      .select("id, max_score, class:classes!inner(school_id)")
       .eq("id", assessment_id)
       .eq("class.school_id", schoolId)
       .maybeSingle();
 
     if (!assessment) return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
+    const singleErr = scoreError(score, Number((assessment as { max_score: number | null }).max_score ?? 0));
+    if (singleErr) return NextResponse.json({ error: singleErr }, { status: 400 });
 
     const { data, error } = await supabase
       .from("assessment_scores")

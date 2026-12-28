@@ -155,7 +155,14 @@ function StudentForm({
         return;
       }
       if (editStudent) {
-        toast.success("Student updated");
+        if (data.parent_login?.pin) {
+          toast.success(
+            `Student updated. New parent login → phone ${data.parent_login.phone}, PIN ${data.parent_login.pin}.`,
+            { duration: 12000 }
+          );
+        } else {
+          toast.success("Student updated");
+        }
       } else {
         const feeNote =
           typeof data.fees_applied === "number" && data.fees_applied > 0

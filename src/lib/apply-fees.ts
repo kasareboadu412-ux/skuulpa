@@ -1,4 +1,5 @@
 import { getServiceClient } from "./supabase-server";
+import { findYoungerSiblings, getFeeSettings, remainingTermDays, withSiblingDiscount } from "./fee-discounts";
 
 /**
  * Auto-apply the current term's class fees to a newly enrolled student.
@@ -9,6 +10,10 @@ import { getServiceClient } from "./supabase-server";
  * the `unique(student_id, fee_structure_id, term_id)` constraint), we create the
  * matching fee assignments for just this student.
  *
+ * Discounts: younger siblings get the school's sibling discount on tuition,
+ * and — when the school turns on pro-rating — a child joining after the term
+ * started pays only for the days left.
+ *
  * Only non-optional categories ("tuition", "other") are auto-applied. Opt-in
  * services ("bus", "feeding") are deliberately skipped — those are assigned
  * explicitly when a family subscribes to them.
@@ -18,7 +23,8 @@ import { getServiceClient } from "./supabase-server";
 export async function applyCurrentTermClassFees(
   schoolId: string,
   studentId: string,
-  classId: string | null
+  classId: string | null,
+  options: { prorate?: boolean } = {}
 ): Promise<{ count: number; termId: string | null }> {
   if (!classId) return { count: 0, termId: null };
 
@@ -27,7 +33,7 @@ export async function applyCurrentTermClassFees(
   // Resolve the school's current term.
   const { data: term } = await db
     .from("terms")
-    .select("id, academic_year:academic_years!inner(school_id)")
+    .select("id, start_date, end_date, academic_year:academic_years!inner(school_id)")
     .eq("is_current", true)
     .eq("academic_year.school_id", schoolId)
     .maybeSingle();
@@ -38,19 +44,19 @@ export async function applyCurrentTermClassFees(
   // Collect the non-optional fee structures this class is charged this term.
   // Base amounts are used (not classmates' discounted amounts) because discounts
   // such as sibling/pro-rating are student-specific.
-  const owed = new Map<string, number>();
+  const owed = new Map<string, { amount: number; category: string }>();
 
   // Source 1: structures explicitly tied to this class.
   const { data: classStructures } = await db
     .from("fee_structures")
-    .select("id, amount")
+    .select("id, amount, category")
     .eq("school_id", schoolId)
     .eq("class_id", classId)
     .eq("is_active", true)
     .in("category", ["tuition", "other"]);
 
-  for (const s of (classStructures ?? []) as { id: string; amount: number }[]) {
-    owed.set(s.id, s.amount);
+  for (const s of (classStructures ?? []) as { id: string; amount: number; category: string }[]) {
+    owed.set(s.id, { amount: Number(s.amount), category: s.category });
   }
 
   // Source 2: structures that classmates already carry this term (covers fees
@@ -79,19 +85,36 @@ export async function applyCurrentTermClassFees(
       const fs = Array.isArray(e.fee_structure) ? e.fee_structure[0] : e.fee_structure;
       if (!fs || !fs.is_active) continue;
       if (fs.category !== "tuition" && fs.category !== "other") continue;
-      if (!owed.has(e.fee_structure_id)) owed.set(e.fee_structure_id, fs.amount);
+      if (!owed.has(e.fee_structure_id)) owed.set(e.fee_structure_id, { amount: Number(fs.amount), category: fs.category });
     }
   }
 
   if (owed.size === 0) return { count: 0, termId };
 
-  const assignments = Array.from(owed.entries()).map(([fee_structure_id, amount]) => ({
-    student_id: studentId,
-    fee_structure_id,
-    term_id: termId,
-    amount_after_discount: amount,
-    is_opted_in: true,
-  }));
+  const settings = await getFeeSettings(db, schoolId);
+  const younger = (await findYoungerSiblings(db, schoolId, [studentId])).has(studentId);
+
+  let proRate: { days: number; total: number } | null = null;
+  if (settings.prorateMidTerm && options.prorate !== false) {
+    const { data: st } = await db.from("students").select("enrollment_date, created_at").eq("id", studentId).maybeSingle();
+    const row = st as { enrollment_date: string | null; created_at: string } | null;
+    const joined = row?.enrollment_date ?? row?.created_at?.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
+    const t = term as unknown as { start_date: string; end_date: string };
+    proRate = remainingTermDays(t, joined);
+  }
+
+  const assignments = Array.from(owed.entries()).map(([fee_structure_id, { amount, category }]) => {
+    let due = withSiblingDiscount(amount, category, younger, settings.siblingDiscountPct);
+    if (proRate) due = Math.round((due * proRate.days) / proRate.total * 100) / 100;
+    return {
+      student_id: studentId,
+      fee_structure_id,
+      term_id: termId,
+      amount_after_discount: due,
+      is_opted_in: true,
+      pro_rated_days: proRate ? proRate.days : null,
+    };
+  });
 
   const { data, error } = await db
     .from("fee_assignments")

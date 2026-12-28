@@ -38,6 +38,7 @@ export async function POST(request: NextRequest) {
       .from("subscription_plans")
       .select("id, name, code, price_monthly, price_yearly")
       .eq("id", plan_id)
+      .eq("is_active", true)
       .maybeSingle();
 
     if (!plan) return NextResponse.json({ error: "Plan not found" }, { status: 404 });
@@ -56,6 +57,9 @@ export async function POST(request: NextRequest) {
     const planObj = plan as { id: string; name: string; code: string; price_monthly: number; price_yearly: number };
     const amountGHS = billing === "yearly" ? planObj.price_yearly : planObj.price_monthly;
     const amountKobo = Math.round(amountGHS * 100); // Paystack uses pesewas (GHS×100)
+    if (!(amountKobo > 0)) {
+      return NextResponse.json({ error: "This plan is free — no payment is needed." }, { status: 400 });
+    }
 
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://skuulr.com";
     const callbackUrl = `${baseUrl}/dashboard/billing?status=success&plan=${planObj.code}`;
