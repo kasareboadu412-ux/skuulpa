@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { Save, School, CreditCard, BookOpen, GraduationCap, Plus, Edit, Trash2, X, MessageSquare, CalendarDays, Library } from "lucide-react";
 import { TermsTab } from "./terms-tab";
 import { SubjectsTab } from "./subjects-tab";
+import { LateFeeDates } from "./late-fee-dates";
 
 interface SchoolSettings {
   id: string;
@@ -367,7 +368,7 @@ export default function SettingsPage() {
               </label>
               <div className="rounded-md border p-3 space-y-4 max-w-xl">
                 <div className="space-y-2">
-                  <Label htmlFor="feeDueDays">Fees are due (days after the term starts)</Label>
+                  <Label htmlFor="feeDueDays">Early payment deadline (days after the term starts)</Label>
                   <Input
                     id="feeDueDays"
                     type="number"
@@ -390,8 +391,8 @@ export default function SettingsPage() {
                       onChange={(e) => updateSetting("early_payment_discount_pct", Number(e.target.value))}
                     />
                     <p className="text-xs text-gray-500">
-                      A family that clears the whole balance by the due date gets this % off the term&apos;s tuition,
-                      credited automatically when the payment is recorded.
+                      A family that clears the whole balance by the early payment deadline gets this % off the
+                      term&apos;s tuition, credited automatically when the payment is recorded.
                     </p>
                   </div>
                   <div className="space-y-2">
@@ -404,11 +405,15 @@ export default function SettingsPage() {
                       onChange={(e) => updateSetting("late_fee_amount", Number(e.target.value))}
                     />
                     <p className="text-xs text-gray-500">
-                      Charged once per term to students still owing after the due date. You review the list and charge
-                      it from Fees → Late fees.
+                      Charged once per term to students still owing when late fees start (dates below). You review
+                      the list and charge it from Fees → Late fees.
                     </p>
                   </div>
                 </div>
+                <LateFeeDates
+                  value={(getSetting("late_fee_dates", {}) ?? {}) as Record<string, string>}
+                  onChange={(next) => updateSetting("late_fee_dates", next)}
+                />
                 <p className="text-xs text-gray-500">0 turns either one off.</p>
               </div>
             </CardContent>

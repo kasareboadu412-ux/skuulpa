@@ -114,6 +114,7 @@ export async function POST(request: NextRequest) {
       net_pay: ps.net_pay,
       ssnit_employer: ps.ssnit_employer,
       total_employer_cost: ps.total_employer_cost,
+      payslip: ps, // full detail, so the slip can be printed again later
     }),
     date: payrollDate,
   }));

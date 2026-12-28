@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { X } from "lucide-react";
 
 interface LateFeeRun {
-  term: { name: string; due_date: string } | null;
+  term: { name: string; late_fee_date: string } | null;
   amount: number;
   due: boolean;
   overdue: Array<{ student_id: string; name: string; balance: number }>;
@@ -59,7 +59,7 @@ export function LateFeesDialog({ onClose, onCharged }: { onClose: () => void; on
   if (run) {
     if (!run.term) message = "No current term is set. Set one in Settings → Terms.";
     else if (run.amount <= 0) message = "No late fee is set. Add one in Settings → Fee Settings.";
-    else if (!run.due) message = `${run.term.name} fees are due on ${formatDate(run.term.due_date)}. Late fees can be charged after that.`;
+    else if (!run.due) message = `Late fees for ${run.term.name} start on ${formatDate(run.term.late_fee_date)}. You can change this date in Settings → Fee Settings.`;
     else if (run.overdue.length === 0) message = `Nobody owes a late fee for ${run.term.name}.`;
   }
 
@@ -71,8 +71,8 @@ export function LateFeesDialog({ onClose, onCharged }: { onClose: () => void; on
             <CardTitle>Late fees</CardTitle>
             <CardDescription>
               {run?.term && run.due && run.amount > 0
-                ? `${run.term.name} fees were due on ${formatDate(run.term.due_date)}. Each student below still owes and will be charged ${formatCurrency(run.amount)} once for this term.`
-                : "Charge a one-off late fee to students who still owe after the due date."}
+                ? `Late fees for ${run.term.name} started on ${formatDate(run.term.late_fee_date)}. Each student below still owes and will be charged ${formatCurrency(run.amount)} once for this term.`
+                : "Charge a one-off late fee to students who still owe when late fees start."}
             </CardDescription>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600">
