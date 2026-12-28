@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parentPinPassword } from "@/lib/parent-account";
+import { ensureParentAccount, parentPinPassword } from "@/lib/parent-account";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
@@ -303,6 +303,34 @@ async function handleParentLogin(body: Record<string, unknown>) {
       authData = res.data;
       authError = null;
       break;
+    }
+  }
+
+  // Families enrolled while parent-account creation was broken have students
+  // but no login. Create it now, on the default PIN (the phone's last 4
+  // digits) — exactly the account enrolment should have made.
+  if (authError && !linkedId && pin === local.slice(-4)) {
+    const { data: orphans } = await admin
+      .from("students")
+      .select("id, first_name, last_name, parent_primary_phone, parent_secondary_phone")
+      .eq("status", "active")
+      .is("parent_user_id", null)
+      .or(`parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`);
+    const kids = (orphans ?? []) as Array<{ id: string; first_name: string; last_name: string; parent_primary_phone: string | null; parent_secondary_phone: string | null }>;
+    if (kids.length > 0) {
+      const stored = variants.find((v) => kids.some((k) => k.parent_primary_phone === v || k.parent_secondary_phone === v)) ?? local;
+      const made = await ensureParentAccount(stored, `Parent of ${kids[0].first_name} ${kids[0].last_name}`);
+      if (made.userId) {
+        await admin.from("students").update({ parent_user_id: made.userId }).in("id", kids.map((k) => k.id));
+        const { data: u } = await admin.auth.admin.getUserById(made.userId);
+        if (u?.user?.email) {
+          const res = await supabase.auth.signInWithPassword({ email: u.user.email, password: parentPinPassword(pin) });
+          if (!res.error) {
+            authData = res.data;
+            authError = null;
+          }
+        }
+      }
     }
   }
 
