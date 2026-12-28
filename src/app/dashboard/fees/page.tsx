@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { toast } from "sonner";
 import { LateFeesDialog } from "./late-fees-dialog";
+import { MomoImportDialog } from "./momo-import-dialog";
 import {
   Search,
   Plus,
@@ -842,6 +843,7 @@ function AssignPanel({
 
 export default function FeesPage() {
   const [activeTab, setActiveTab] = useState<"structures" | "assign" | "assignments" | "ledger">("structures");
+  const [showMomoImport, setShowMomoImport] = useState(false);
   const [showLateFees, setShowLateFees] = useState(false);
   const [loading, setLoading] = useState(true);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
@@ -1002,12 +1004,19 @@ export default function FeesPage() {
             <CreditCard className="h-4 w-4 mr-1" />
             Record Payment
           </Button>
+          <Button variant="outline" onClick={() => setShowMomoImport(true)}>
+            <Smartphone className="h-4 w-4 mr-1" />
+            Import MoMo
+          </Button>
           <Button variant="outline" onClick={() => setShowLateFees(true)}>
             <AlarmClock className="h-4 w-4 mr-1" />
             Late fees
           </Button>
         </div>
       </div>
+      {showMomoImport && (
+        <MomoImportDialog onClose={() => setShowMomoImport(false)} onRecorded={() => void loadAll()} />
+      )}
       {showLateFees && (
         <LateFeesDialog onClose={() => setShowLateFees(false)} onCharged={() => void loadAll()} />
       )}
