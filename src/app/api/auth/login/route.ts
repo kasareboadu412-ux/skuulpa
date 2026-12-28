@@ -143,7 +143,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
 
     const schoolData = school as unknown as { id: string; name: string | null; logo_url: string | null; subscription_plan: string | null } | null;
     profile = schoolData ? { id: schoolData.id, name: schoolData.name, logo_url: schoolData.logo_url, subscription_plan: schoolData.subscription_plan } : null;
-  } else if (role === "admin" || role === "teacher") {
+  } else if (role === "admin" || role === "teacher" || role === "accountant") {
     const { data: teacher } = await supabase
       .from("teachers")
       .select("id, first_name, last_name, phone, school_id, status")

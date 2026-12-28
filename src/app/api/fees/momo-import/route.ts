@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSchoolAdmin } from "@/lib/auth-guard";
+import { requireFinance } from "@/lib/auth-guard";
 import { getServiceClient } from "@/lib/supabase-server";
 import { applyEarlyPaymentDiscount } from "@/lib/fee-deadlines";
 import { normalizePhone } from "@/lib/momo-parse";
@@ -20,7 +20,7 @@ const NETWORKS = ["momomtn", "momovc", "momo_at"];
 
 /** Record the MoMo payments the bursar approved, as confirmed payments with receipts. */
 export async function POST(request: NextRequest) {
-  const auth = await requireSchoolAdmin();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
   try {

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireSchoolAdmin } from "@/lib/auth-guard";
+import { requireFinance } from "@/lib/auth-guard";
 import { lateFees } from "@/lib/fee-deadlines";
 
 export const runtime = "nodejs";
 
 /** GET /api/fees/late-fees — who would be charged this term's late fee. */
 export async function GET() {
-  const auth = await requireSchoolAdmin();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   try {
     return NextResponse.json({ data: await lateFees(auth.schoolId, false) });
@@ -17,7 +17,7 @@ export async function GET() {
 
 /** POST /api/fees/late-fees — charge the late fee to everyone still owing. */
 export async function POST() {
-  const auth = await requireSchoolAdmin();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   try {
     const run = await lateFees(auth.schoolId, true);

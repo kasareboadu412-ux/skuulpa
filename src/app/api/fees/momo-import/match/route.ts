@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSchoolAdmin } from "@/lib/auth-guard";
+import { requireFinance } from "@/lib/auth-guard";
 import { getServiceClient } from "@/lib/supabase-server";
 import { matchMomoRows } from "@/lib/momo-match";
 import type { MomoRow } from "@/lib/momo-parse";
 
 /** Suggest which child each imported MoMo payment is for. Nothing is saved. */
 export async function POST(request: NextRequest) {
-  const auth = await requireSchoolAdmin();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   try {
     const body = await request.json();

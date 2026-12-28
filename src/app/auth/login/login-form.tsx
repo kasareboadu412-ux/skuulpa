@@ -101,6 +101,9 @@ export default function LoginForm() {
           case "teacher":
             destination = "/teacher";
             break;
+          case "accountant":
+            destination = "/dashboard/fees";
+            break;
           case "parent":
             destination = "/parent";
             break;

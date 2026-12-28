@@ -71,6 +71,9 @@ function deriveInitials(name: string): string {
     .slice(0, 2) || "US";
 }
 
+/** What an accountant sees: the money pages only. */
+const ACCOUNTANT_NAV = ["/dashboard/fees", "/dashboard/expenses", "/dashboard/payroll", "/dashboard/reports"];
+
 export default function DashboardLayout({
   children,
 }: {
@@ -85,6 +88,7 @@ export default function DashboardLayout({
     initials: "AD",
   });
   const [loggingOut, setLoggingOut] = useState(false);
+  const [role, setRole] = useState<string | null>(null);
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
   const [billing, setBilling] = useState<{ expired: boolean; is_trial: boolean; days_left: number | null } | null>(null);
 
@@ -110,7 +114,9 @@ export default function DashboardLayout({
   }, []);
 
   const visibleNav = navigation.filter(
-    (item) => !item.module || enabledModules === null || enabledModules.includes(item.module)
+    (item) =>
+      (!item.module || enabledModules === null || enabledModules.includes(item.module)) &&
+      (role !== "accountant" || ACCOUNTANT_NAV.includes(item.href))
   );
 
   useEffect(() => {
@@ -127,6 +133,7 @@ export default function DashboardLayout({
         }
         if (teacherRes.ok) {
           const data = await teacherRes.json();
+          if (typeof data.data?.role === "string") setRole(data.data.role);
           const t = data.data?.teacher;
           if (t) {
             const name = `${t.first_name ?? ""} ${t.last_name ?? ""}`.trim();
