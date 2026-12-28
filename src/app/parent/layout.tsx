@@ -67,6 +67,8 @@ function resolveSchool(student: Student): SchoolInfo | null {
   return Array.isArray(cls.school) ? cls.school[0] : cls.school;
 }
 
+const CHILD_KEY = "skuulr:parent-selected-child";
+
 export default function ParentLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -82,9 +84,14 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
         if (!res.ok) throw new Error("Failed to fetch");
         const data = await res.json();
         if (data.students && data.students.length > 0) {
-          setStudents(data.students);
-          setSelectedStudentId(data.students[0].id);
-          setSchool(resolveSchool(data.students[0]));
+          const list = data.students as Student[];
+          // Keep the child the parent last picked, across reloads and new visits.
+          let saved: string | null = null;
+          try { saved = localStorage.getItem(CHILD_KEY); } catch { /* private mode */ }
+          const first = list.find((s) => s.id === saved) ?? list[0];
+          setStudents(list);
+          setSelectedStudentId(first.id);
+          setSchool(resolveSchool(first));
         }
       } catch {
         // silently fail — empty state will render
@@ -103,6 +110,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
 
   const handleStudentChange = (val: string) => {
     setSelectedStudentId(val);
+    try { localStorage.setItem(CHILD_KEY, val); } catch { /* private mode */ }
     const student = students.find((s) => s.id === val);
     if (student) {
       setSchool(resolveSchool(student));
@@ -162,6 +170,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
               className="h-8 w-8"
               onClick={async () => {
                 try {
+                  try { localStorage.removeItem(CHILD_KEY); } catch { /* ignore */ }
                   await fetch("/api/auth/logout", { method: "POST" });
                 } catch {
                   // proceed anyway

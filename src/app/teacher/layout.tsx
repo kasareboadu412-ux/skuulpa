@@ -23,7 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { clockWithGps } from "@/lib/gps-clock";
+import { clockWithGps, onClockChange, type TodayClock } from "@/lib/gps-clock";
 
 const navItems = [
   { label: "Dashboard", href: "/teacher", icon: LayoutDashboard },
@@ -43,8 +43,13 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [teacherName, setTeacherName] = useState<string>("");
   const [classAssignments, setClassAssignments] = useState<string[]>([]);
-  const [clockedIn, setClockedIn] = useState(false);
-  const [clockInTime, setClockInTime] = useState<string | null>(null);
+  const [today, setToday] = useState<TodayClock | null>(null);
+  const [clocking, setClocking] = useState(false);
+  const clockedIn = !!today?.clock_in_time && !today?.clock_out_time;
+  const clockedOut = !!today?.clock_out_time;
+
+  // Stay in step when the teacher clocks in/out from the dashboard or attendance page.
+  useEffect(() => onClockChange(setToday), []);
   const [loadingTeacher, setLoadingTeacher] = useState(true);
 
   useEffect(() => {
@@ -69,11 +74,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
         if (me?.teacher) {
           setTeacherName(`${me.teacher.first_name} ${me.teacher.last_name}`);
           setClassAssignments((me.owned_classes ?? []).map((c) => c.name));
-          const attendance = me.today_attendance;
-          if (attendance) {
-            setClockedIn(!!attendance.clock_in_time && !attendance.clock_out_time);
-            setClockInTime(attendance.clock_in_time);
-          }
+          setToday(me.today_attendance ?? null);
         }
       } catch (err) {
         console.error("Failed to load teacher data", err);
@@ -85,22 +86,29 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   }, [router]);
 
   async function handleClockIn() {
+    if (clockedOut || clocking) return;
     const type = clockedIn ? "out" : "in";
-    const result = await clockWithGps(type);
-    if (!result.ok) {
-      toast.error(result.error || "Failed to clock in/out");
-      return;
-    }
-    if (type === "in") {
-      setClockedIn(true);
-      setClockInTime(result.data?.clock_in_time ?? result.time ?? null);
-      toast.success("Clocked in successfully");
-    } else {
-      setClockedIn(false);
-      setClockInTime(null);
-      toast.success("Clocked out successfully");
+    setClocking(true);
+    try {
+      const result = await clockWithGps(type);
+      if (!result.ok) {
+        toast.error(result.error || "Failed to clock in/out");
+        return;
+      }
+      if (result.data) setToday(result.data);
+      toast.success(type === "in" ? "Clocked in successfully" : "Clocked out successfully");
+    } finally {
+      setClocking(false);
     }
   }
+
+  const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : "");
+  const clockLabel = clockedOut
+    ? `Done ${hhmm(today?.clock_out_time)}`
+    : clockedIn
+      ? `Clock Out (in ${hhmm(today?.clock_in_time)})`
+      : "Clock In";
+  const clockShort = clockedOut ? "Done" : clockedIn ? "Out" : "In";
 
   if (loadingTeacher) {
     return (
@@ -232,17 +240,15 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
               {/* Clock in/out */}
               <Button
                 size="sm"
-                variant={clockedIn ? "outline" : "default"}
+                variant={clockedIn || clockedOut ? "outline" : "default"}
                 onClick={handleClockIn}
+                disabled={clockedOut || clocking}
+                title={clockedOut ? `Clocked in ${hhmm(today?.clock_in_time)}, out ${hhmm(today?.clock_out_time)}` : undefined}
                 className="flex items-center gap-1.5"
               >
                 <Clock className="h-4 w-4" />
-                <span className="hidden sm:inline">
-                  {clockedIn ? `Clocked in ${clockInTime?.slice(0, 5) || ""}` : "Clock In"}
-                </span>
-                <span className="sm:hidden">
-                  {clockedIn ? clockInTime?.slice(0, 5) : "In"}
-                </span>
+                <span className="hidden sm:inline">{clocking ? "Locating…" : clockLabel}</span>
+                <span className="sm:hidden">{clocking ? "…" : clockShort}</span>
               </Button>
 
               {/* Teacher name */}
