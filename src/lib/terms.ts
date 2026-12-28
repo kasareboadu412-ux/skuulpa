@@ -1,10 +1,10 @@
 import { getServiceClient } from "./supabase-server";
 import { findYoungerSiblings, getFeeSettings, withSiblingDiscount } from "./fee-discounts";
+import { isOneOffFee } from "./fee-deadlines";
 
 type Db = ReturnType<typeof getServiceClient>;
 
 const PAGE = 1000;
-const CARRY_FORWARD_PREFIX = "Previous Term Balance";
 
 /** Fetch every row of a PostgREST query, a page at a time (default cap is 1000). */
 async function fetchAll<T>(
@@ -151,7 +151,7 @@ export async function billStudentsForTerm(
     for (const a of previous) {
       const fs = Array.isArray(a.fee_structure) ? a.fee_structure[0] : a.fee_structure;
       if (!fs || fs.is_active === false || !classOf.has(a.student_id)) continue;
-      if (fs.name.startsWith(CARRY_FORWARD_PREFIX)) continue;
+      if (isOneOffFee(fs.name)) continue;
       if (fs.class_id && fs.class_id !== classOf.get(a.student_id)) continue;
       if (fs.category === "bus" && !onBus.has(a.student_id)) continue;
       if (fs.category === "feeding" && !onFeeding.has(a.student_id)) continue;
@@ -170,7 +170,7 @@ export async function billStudentsForTerm(
     .in("category", ["tuition", "other"]);
   const byClass = new Map<string, Fs[]>();
   for (const fs of (classFees ?? []) as Fs[]) {
-    if (fs.name.startsWith(CARRY_FORWARD_PREFIX) || !fs.class_id) continue;
+    if (isOneOffFee(fs.name) || !fs.class_id) continue;
     byClass.set(fs.class_id, [...(byClass.get(fs.class_id) ?? []), fs]);
   }
   const { siblingDiscountPct } = await getFeeSettings(db, schoolId);

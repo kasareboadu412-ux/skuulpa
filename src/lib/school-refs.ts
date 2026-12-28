@@ -1,3 +1,4 @@
+import { isSchoolAdmin } from "./auth-guard";
 import { getServiceClient } from "./supabase-server";
 
 /** The signed-in staff member's teachers.id in this school (earliest row). */
@@ -47,4 +48,25 @@ export function pick(body: Record<string, unknown>, keys: readonly string[]): Re
     out[k] = body[k] === "" ? null : body[k];
   }
   return out;
+}
+
+/**
+ * Whether this staff member may take attendance or record work for a class:
+ * admins for any class; a teacher only for a class they are class teacher of
+ * or teach a subject in.
+ */
+export async function canWorkWithClass(
+  auth: { userId: string; schoolId: string; role: string },
+  classId: string
+): Promise<boolean> {
+  if (isSchoolAdmin(auth.role)) return true;
+  const teacherId = await myTeacherId(auth.userId, auth.schoolId);
+  if (!teacherId) return false;
+  const db = getServiceClient();
+  const { data: own } = await db
+    .from("classes").select("id").eq("id", classId).eq("school_id", auth.schoolId).eq("teacher_id", teacherId).maybeSingle();
+  if (own) return true;
+  const { data: assigned } = await db
+    .from("teacher_subject_assignments").select("id").eq("class_id", classId).eq("teacher_id", teacherId).limit(1).maybeSingle();
+  return !!assigned;
 }
