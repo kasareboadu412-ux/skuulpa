@@ -26,8 +26,10 @@ import {
   Mail,
   Shield,
   Loader2,
+  Landmark,
 } from "lucide-react";
 import { toast } from "sonner";
+import { TaxRatesTab } from "./tax-rates-tab";
 
 // ─── Types ───
 
@@ -113,6 +115,7 @@ function ToggleSwitch({
 
 export default function SuperAdminSettings() {
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState("platform");
   const [saving, setSaving] = useState(false);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
     defaultPlatformSettings
@@ -179,7 +182,7 @@ export default function SuperAdminSettings() {
             Platform-wide configuration and preferences
           </p>
         </div>
-        <Button onClick={handleSave} disabled={saving}>
+        {tab !== "tax" && <Button onClick={handleSave} disabled={saving}>
           {saving ? (
             <>
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -191,10 +194,10 @@ export default function SuperAdminSettings() {
               Save Settings
             </>
           )}
-        </Button>
+        </Button>}
       </div>
 
-      <Tabs defaultValue="platform">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="platform">
             <Globe className="h-4 w-4 mr-2" />
@@ -204,7 +207,15 @@ export default function SuperAdminSettings() {
             <Bell className="h-4 w-4 mr-2" />
             Notifications
           </TabsTrigger>
+          <TabsTrigger value="tax">
+            <Landmark className="h-4 w-4 mr-2" />
+            Payroll tax
+          </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="tax">
+          <TaxRatesTab />
+        </TabsContent>
 
         {/* Platform Settings */}
         <TabsContent value="platform" className="mt-4 space-y-4">

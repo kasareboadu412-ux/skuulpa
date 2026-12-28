@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 import { computePayslip, type PayrollConfig } from "@/lib/ghana-payroll";
+import { getTaxRates } from "@/lib/tax-rates";
 
 export const runtime = "nodejs";
 
@@ -23,7 +24,7 @@ export async function GET() {
   const { data } = await db.from("schools").select("settings").eq("id", schoolId).maybeSingle();
   const settings = (data?.settings ?? {}) as Record<string, unknown>;
   const configs = (settings[SETTINGS_KEY] ?? []) as PayrollConfig[];
-  return NextResponse.json({ data: configs });
+  return NextResponse.json({ data: configs, tax_rates: await getTaxRates() });
 }
 
 /**
@@ -92,7 +93,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const payslips = configs.map((c) => computePayslip(c, period));
+  const rates = await getTaxRates();
+  const payslips = configs.map((c) => computePayslip(c, period, rates));
   const payrollDate = `${month}-25`; // conventional payroll date: 25th of the month
 
   // Post one expense record per staff member (category: "salary").
