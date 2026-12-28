@@ -1,5 +1,6 @@
 "use client";
 
+import { toArkeselPhone } from "@/lib/arkesel";
 import { useSelectedChild } from "../selected-child";
 import { useEffect, useState } from "react";
 import {
@@ -412,7 +413,7 @@ function PayInfoModal({
   onClose: () => void;
 }) {
   const phone = school?.phone ?? null;
-  const waPhone = phone ? phone.replace(/[^0-9]/g, "") : null;
+  const waPhone = phone ? toArkeselPhone(phone) : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

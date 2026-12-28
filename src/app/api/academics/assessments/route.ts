@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
 
@@ -57,9 +58,25 @@ export async function POST(request: NextRequest) {
 
     if (!classRow) return NextResponse.json({ error: "Class not found" }, { status: 404 });
 
+    const refError = await checkSchoolRefs(schoolId, body);
+    if (refError) return NextResponse.json({ error: refError }, { status: 404 });
+    if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Name is required" }, { status: 400 });
+    if (!["quiz", "test", "homework", "project", "exam"].includes(body.type)) {
+      return NextResponse.json({ error: "Invalid assessment type" }, { status: 400 });
+    }
+    if (!(Number(body.max_score) > 0)) {
+      return NextResponse.json({ error: "Maximum score must be more than zero" }, { status: 400 });
+    }
+
+    const row = {
+      ...pick(body, ["name", "type", "subject_id", "term_id", "max_score", "date"]),
+      class_id,
+      teacher_id: await myTeacherId(auth.userId, schoolId),
+    };
+
     const { data, error } = await supabase
       .from("assessments")
-      .insert([body])
+      .insert([row])
       .select("*, class:classes(*), subject:subjects(*), term:terms(*)")
       .single();
 

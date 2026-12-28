@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
@@ -63,9 +64,21 @@ export async function POST(request: NextRequest) {
 
     if (!classRow) return NextResponse.json({ error: "Class not found" }, { status: 404 });
 
+    const refError = await checkSchoolRefs(schoolId, body);
+    if (refError) return NextResponse.json({ error: refError }, { status: 404 });
+    if (!String(body.title ?? "").trim()) {
+      return NextResponse.json({ error: "Title is required" }, { status: 400 });
+    }
+
+    const row = {
+      ...pick(body, ["title", "description", "subject_id", "due_date", "attachments"]),
+      class_id,
+      teacher_id: await myTeacherId(auth.userId, schoolId),
+    };
+
     const { data, error } = await supabase
       .from("homework")
-      .insert([body])
+      .insert([row])
       .select("*, class:classes(*), subject:subjects(*), teacher:teachers(*)")
       .single();
 

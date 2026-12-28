@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
+import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -28,15 +28,26 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireStaffModule("feeding");
   if (auth instanceof NextResponse) return auth;
+  const notAdmin = forbidUnlessAdmin(auth);
+  if (notAdmin) return notAdmin;
   const { schoolId } = auth;
 
   try {
     const supabase = await createSupabaseServerClient();
     const body = await request.json();
+    if (!String(body.name ?? "").trim() || !(Number(body.daily_rate) > 0)) {
+      return NextResponse.json({ error: "Name and a daily rate above zero are required" }, { status: 400 });
+    }
 
     const { data, error } = await supabase
       .from("feeding_plans")
-      .insert([{ ...body, school_id: schoolId }])
+      .insert([{
+        name: String(body.name ?? "").trim(),
+        description: body.description ?? null,
+        daily_rate: Number(body.daily_rate),
+        is_active: body.is_active !== false,
+        school_id: schoolId,
+      }])
       .select("*")
       .single();
 

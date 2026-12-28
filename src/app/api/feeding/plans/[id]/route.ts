@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, forbidUnlessAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -10,12 +10,15 @@ export async function PATCH(
 ) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
+  const notAdmin = forbidUnlessAdmin(auth);
+  if (notAdmin) return notAdmin;
   const { schoolId } = auth;
 
   try {
     const { id } = await params;
     const body = await request.json();
-    const { school_id: _ignored, ...patch } = body;
+    const patch: Record<string, unknown> = {};
+    for (const k of ["name", "description", "daily_rate", "is_active"]) if (body[k] !== undefined) patch[k] = body[k];
     const supabase = await createSupabaseServerClient();
 
     const { data, error } = await supabase
@@ -41,6 +44,8 @@ export async function DELETE(
 ) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
+  const notAdmin = forbidUnlessAdmin(auth);
+  if (notAdmin) return notAdmin;
   const { schoolId } = auth;
 
   try {

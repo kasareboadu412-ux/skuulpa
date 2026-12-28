@@ -1,4 +1,5 @@
 import { getServiceClient } from "./supabase-server";
+import { findYoungerSiblings, getFeeSettings, withSiblingDiscount } from "./fee-discounts";
 
 type Db = ReturnType<typeof getServiceClient>;
 
@@ -172,8 +173,12 @@ export async function billStudentsForTerm(
     if (fs.name.startsWith(CARRY_FORWARD_PREFIX) || !fs.class_id) continue;
     byClass.set(fs.class_id, [...(byClass.get(fs.class_id) ?? []), fs]);
   }
+  const { siblingDiscountPct } = await getFeeSettings(db, schoolId);
+  const younger = siblingDiscountPct > 0 ? await findYoungerSiblings(db, schoolId, students.map((s) => s.id)) : new Set<string>();
   for (const s of students) {
-    for (const fs of (s.class_id && byClass.get(s.class_id)) || []) add(s.id, fs.id, Number(fs.amount));
+    for (const fs of (s.class_id && byClass.get(s.class_id)) || []) {
+      add(s.id, fs.id, withSiblingDiscount(Number(fs.amount), fs.category, younger.has(s.id), siblingDiscountPct));
+    }
   }
 
   const rows = Array.from(wanted.values()).map((w) => ({

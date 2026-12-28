@@ -271,3 +271,9 @@ export async function verifyClassBelongsToSchool(
     .maybeSingle();
   return !!data;
 }
+
+/** 403 response unless the staff context is an owner/admin; null when allowed. */
+export function forbidUnlessAdmin(auth: { role: string }): NextResponse | null {
+  if (isSchoolAdmin(auth.role)) return null;
+  return NextResponse.json({ error: "Only the school owner or an admin can do this." }, { status: 403 });
+}

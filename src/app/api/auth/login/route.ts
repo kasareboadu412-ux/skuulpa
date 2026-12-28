@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parentPinPassword } from "@/lib/parent-account";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
@@ -266,20 +267,42 @@ async function handleParentLogin(body: Record<string, unknown>) {
 
   const supabase = await createSupabaseServerClient();
 
-  let { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-    email: parentEmail,
-    password: pin as string,
-  });
+  // The school may have saved the number as 024…, +23324… or 23324…; find the
+  // family's actual login account whichever way it was typed.
+  const digits = phoneStr.replace(/\D/g, "");
+  const local = digits.startsWith("233") ? "0" + digits.slice(3) : digits.startsWith("0") ? digits : "0" + digits;
+  const variants = Array.from(new Set([phoneStr, local, "+233" + local.slice(1), "233" + local.slice(1)]));
+  const quoted = variants.map((v) => `"${v.replace(/"/g, "")}"`).join(",");
+  const admin = getServiceClient();
+  const { data: linked } = await admin
+    .from("students")
+    .select("parent_user_id")
+    .or(`parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`)
+    .not("parent_user_id", "is", null)
+    .limit(1)
+    .maybeSingle();
+  let knownEmail: string | null = null;
+  const linkedId = (linked as { parent_user_id: string | null } | null)?.parent_user_id;
+  if (linkedId) {
+    const { data: u } = await admin.auth.admin.getUserById(linkedId);
+    knownEmail = u?.user?.email ?? null;
+  }
 
-  // Parent accounts created before the Skooly → Skuulr rename.
-  if (authError) {
-    const legacy = await supabase.auth.signInWithPassword({
-      email: `parent_${phoneStr}@skooly.parent`,
-      password: pin as string,
-    });
-    if (!legacy.error) {
-      authData = legacy.data;
+  // Current accounts store a derived password; older ones the bare PIN, and
+  // the oldest use the pre-rename @skooly.parent domain.
+  const emails = knownEmail ? [knownEmail] : [parentEmail, `parent_${phoneStr}@skooly.parent`];
+  const attempts = emails.flatMap((email) => [
+    { email, password: parentPinPassword(pin) },
+    { email, password: pin },
+  ]);
+  let authData: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["data"] = { user: null, session: null };
+  let authError: unknown = new Error("not attempted");
+  for (const creds of attempts) {
+    const res = await supabase.auth.signInWithPassword(creds);
+    if (!res.error) {
+      authData = res.data;
       authError = null;
+      break;
     }
   }
 

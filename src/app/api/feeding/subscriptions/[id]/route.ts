@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
+import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import { removeUnpaidServiceFees } from "@/lib/service-fees";
 
 export const runtime = "nodejs";
@@ -15,6 +15,8 @@ export async function DELETE(
 ) {
   const auth = await requireStaffModule("feeding");
   if (auth instanceof NextResponse) return auth;
+  const notAdmin = forbidUnlessAdmin(auth);
+  if (notAdmin) return notAdmin;
   const { schoolId, role } = auth;
 
   if (role !== "proprietor" && role !== "admin") {

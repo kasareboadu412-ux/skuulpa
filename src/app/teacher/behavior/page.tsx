@@ -170,7 +170,7 @@ export default function TeacherBehaviorPage() {
                       </div>
                     </div>
                     {l.title && <p className="text-sm font-medium mt-1">{l.title}</p>}
-                    {l.description && <p className="text-sm text-gray-600 mt-1">{l.description}</p>}
+                    {l.description && l.description !== l.title && <p className="text-sm text-gray-600 mt-1">{l.description}</p>}
                   </div>
                 </div>
               </CardContent>

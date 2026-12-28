@@ -14,8 +14,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Save, School, CreditCard, BookOpen, GraduationCap, Plus, Edit, Trash2, X, MessageSquare, CalendarDays } from "lucide-react";
+import { Save, School, CreditCard, BookOpen, GraduationCap, Plus, Edit, Trash2, X, MessageSquare, CalendarDays, Library } from "lucide-react";
 import { TermsTab } from "./terms-tab";
+import { SubjectsTab } from "./subjects-tab";
 
 interface SchoolSettings {
   id: string;
@@ -174,7 +175,7 @@ export default function SettingsPage() {
           <h1 className="text-3xl font-bold">Settings</h1>
           <p className="text-gray-500 mt-1">Manage your school configuration</p>
         </div>
-        {activeTab !== "classes" && activeTab !== "terms" && (
+        {!["classes", "terms", "subjects"].includes(activeTab) && (
           <Button onClick={handleSave} disabled={saving}>
             <Save className="w-4 h-4 mr-2" />
             {saving ? "Saving..." : "Save Changes"}
@@ -187,6 +188,7 @@ export default function SettingsPage() {
           <TabsTrigger value="general"><School className="w-4 h-4 mr-2" />General</TabsTrigger>
           <TabsTrigger value="classes"><GraduationCap className="w-4 h-4 mr-2" />Classes</TabsTrigger>
           <TabsTrigger value="terms"><CalendarDays className="w-4 h-4 mr-2" />Terms</TabsTrigger>
+          <TabsTrigger value="subjects"><Library className="w-4 h-4 mr-2" />Subjects</TabsTrigger>
           <TabsTrigger value="fees"><CreditCard className="w-4 h-4 mr-2" />Fee Settings</TabsTrigger>
           <TabsTrigger value="academics"><BookOpen className="w-4 h-4 mr-2" />Academics</TabsTrigger>
           <TabsTrigger value="messaging"><MessageSquare className="w-4 h-4 mr-2" />Messaging</TabsTrigger>
@@ -317,6 +319,10 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
+        <TabsContent value="subjects" className="space-y-4 mt-4">
+          {activeTab === "subjects" && <SubjectsTab />}
+        </TabsContent>
+
         <TabsContent value="terms" className="space-y-4 mt-4">
           {activeTab === "terms" && <TermsTab />}
         </TabsContent>
@@ -328,34 +334,60 @@ export default function SettingsPage() {
               <CardDescription>Default fee structure settings (saved with school)</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2 max-w-sm">
+                <Label htmlFor="siblingDiscount">Sibling discount on tuition (%)</Label>
+                <Input
+                  id="siblingDiscount"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={Number(getSetting("sibling_discount_pct", 0))}
+                  onChange={(e) => updateSetting("sibling_discount_pct", Number(e.target.value))}
+                />
+                <p className="text-xs text-gray-500">
+                  The first child of a family pays full tuition; each brother or sister enrolled after them gets this
+                  discount. Families are matched by parent phone. Applied to new students, class fee assignments and
+                  new terms. 0 turns it off.
+                </p>
+              </div>
+              <label className="flex items-start gap-3 rounded-md border p-3 cursor-pointer max-w-xl">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 mt-0.5"
+                  checked={getSetting("prorate_mid_term", false) === true}
+                  onChange={(e) => updateSetting("prorate_mid_term", e.target.checked)}
+                />
+                <span className="text-sm">
+                  <span className="font-medium block">Pro-rate fees for children who join mid-term</span>
+                  <span className="text-gray-500">
+                    A child enrolled after the term starts pays tuition and other class fees only for the days left in
+                    the term. Students imported from a spreadsheet are not pro-rated.
+                  </span>
+                </span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 opacity-70">
                 <div className="space-y-2">
-                  <Label htmlFor="siblingDiscount">Sibling Discount (%)</Label>
-                  <Input
-                    id="siblingDiscount"
-                    type="number"
-                    value={Number(getSetting("sibling_discount_pct", 10))}
-                    onChange={(e) => updateSetting("sibling_discount_pct", Number(e.target.value))}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="earlyPaymentDiscount">Early Payment Discount (%)</Label>
+                  <Label htmlFor="earlyPaymentDiscount">Early payment discount (%)</Label>
                   <Input
                     id="earlyPaymentDiscount"
                     type="number"
-                    value={Number(getSetting("early_payment_discount_pct", 5))}
+                    value={Number(getSetting("early_payment_discount_pct", 0))}
                     onChange={(e) => updateSetting("early_payment_discount_pct", Number(e.target.value))}
                   />
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="lateFee">Late Fee Amount (GH₵)</Label>
-                <Input
-                  id="lateFee"
-                  type="number"
-                  value={Number(getSetting("late_fee_amount", 20))}
-                  onChange={(e) => updateSetting("late_fee_amount", Number(e.target.value))}
-                />
+                <div className="space-y-2">
+                  <Label htmlFor="lateFee">Late fee (GH₵)</Label>
+                  <Input
+                    id="lateFee"
+                    type="number"
+                    value={Number(getSetting("late_fee_amount", 0))}
+                    onChange={(e) => updateSetting("late_fee_amount", Number(e.target.value))}
+                  />
+                </div>
+                <p className="text-xs text-amber-700 sm:col-span-2">
+                  Not applied automatically yet. These are saved for reference only; adjust a family&apos;s fees by hand
+                  for now.
+                </p>
               </div>
             </CardContent>
           </Card>

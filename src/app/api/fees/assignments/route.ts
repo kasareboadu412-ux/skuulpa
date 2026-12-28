@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { findYoungerSiblings, getFeeSettings, withSiblingDiscount } from "@/lib/fee-discounts";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
       // Verify fee structure belongs to this school
       const { data: feeStructure } = await supabase
         .from("fee_structures")
-        .select("id, amount")
+        .select("id, amount, category")
         .eq("id", fee_structure_id)
         .eq("school_id", schoolId)
         .maybeSingle();
@@ -101,30 +102,18 @@ export async function POST(request: NextRequest) {
       }));
 
       if (apply_sibling_discount) {
-        const { data: siblingGroups } = await supabase
-          .from("sibling_group_members")
-          .select("sibling_group_id, student_id");
-
-        if (siblingGroups) {
-          const siblingsByGroup: Record<string, string[]> = {};
-          for (const sg of siblingGroups) {
-            if (!siblingsByGroup[sg.sibling_group_id]) siblingsByGroup[sg.sibling_group_id] = [];
-            siblingsByGroup[sg.sibling_group_id].push(sg.student_id);
-          }
-
-          for (const assignment of assignments) {
-            for (const members of Object.values(siblingsByGroup)) {
-              if (members.includes(assignment.student_id)) {
-                const siblingCount = members.length;
-                if (siblingCount >= 2) {
-                  // Cap discount floor at 50% (multiplier >= 0.5)
-                  const multiplier = Math.max(0.5, 1 - 0.1 * (siblingCount - 1));
-                  assignment.amount_after_discount = Math.round(feeStructure.amount * multiplier * 100) / 100;
-                }
-                break;
-              }
-            }
-          }
+        // Younger siblings (another child of the family enrolled earlier) get
+        // the school's sibling discount on tuition.
+        const db = getServiceClient();
+        const { siblingDiscountPct } = await getFeeSettings(db, schoolId);
+        const younger = await findYoungerSiblings(db, schoolId, assignments.map((a) => a.student_id));
+        for (const assignment of assignments) {
+          assignment.amount_after_discount = withSiblingDiscount(
+            Number(feeStructure.amount),
+            feeStructure.category,
+            younger.has(assignment.student_id),
+            siblingDiscountPct
+          );
         }
       }
 

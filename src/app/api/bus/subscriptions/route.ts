@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
+import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import {
   assignServiceFee,
   perPeriodAmount,
@@ -41,6 +41,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireStaffModule("bus");
   if (auth instanceof NextResponse) return auth;
+  const notAdmin = forbidUnlessAdmin(auth);
+  if (notAdmin) return notAdmin;
   const { schoolId } = auth;
 
   try {
@@ -75,18 +77,22 @@ export async function POST(request: NextRequest) {
 
     if (!route) return NextResponse.json({ error: "Bus route not found" }, { status: 404 });
 
-    let feeAmount = 0;
-    if (route.zones) {
-      const zones = route.zones as Array<{ zone_name: string; fee: number }>;
-      if (stop_id) {
-        const { data: stop } = await supabase.from("bus_stops").select("name").eq("id", stop_id).single();
-        if (stop) {
-          const matchingZone = zones.find((z) => z.zone_name === stop.name);
-          if (matchingZone) feeAmount = matchingZone.fee;
-        }
-      }
-      if (feeAmount === 0 && zones.length > 0) feeAmount = zones[0].fee;
+    // Price comes from the zone the family lives in. Routes with several zones
+    // must name one; before, every child silently paid the first zone's fee.
+    const zones = ((route.zones ?? []) as Array<{ zone_name: string; fee: number }>).filter((z) => z && z.zone_name);
+    let zone: { zone_name: string; fee: number } | undefined;
+    if (typeof body.zone_name === "string" && body.zone_name) {
+      zone = zones.find((z) => z.zone_name === body.zone_name);
+      if (!zone) return NextResponse.json({ error: "That zone isn't on this route" }, { status: 400 });
+    } else if (stop_id) {
+      const { data: stop } = await supabase.from("bus_stops").select("name").eq("id", stop_id).maybeSingle();
+      zone = stop ? zones.find((z) => z.zone_name === (stop as { name: string }).name) : undefined;
     }
+    if (!zone && zones.length === 1) zone = zones[0];
+    if (!zone && zones.length > 1) {
+      return NextResponse.json({ error: "Pick the zone the child is picked up from" }, { status: 400 });
+    }
+    let feeAmount = Number(zone?.fee ?? 0);
 
     if (trip_type === "one_way") feeAmount = Math.round(feeAmount * 0.6 * 100) / 100;
 
@@ -114,7 +120,7 @@ export async function POST(request: NextRequest) {
     if (error) return NextResponse.json({ error: "Failed to create bus subscription" }, { status: 400 });
 
     // Record the bus fee on the student's ledger so it is payable like any fee.
-    const label = `Bus: ${route.name} (${billing_frequency})`;
+    const label = `Bus: ${route.name}${zone && zones.length > 1 ? ` – ${zone.zone_name}` : ""} (${billing_frequency})`;
     const feeResult = await assignServiceFee({
       schoolId,
       studentId: student_id,

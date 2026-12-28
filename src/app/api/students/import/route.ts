@@ -186,7 +186,8 @@ export async function POST(request: NextRequest) {
         }
       } catch { /* ignore parent provisioning errors */ }
 
-      try { await applyCurrentTermClassFees(schoolId, student.id, classId); } catch { /* ignore */ }
+      // Imported students were already enrolled, so no mid-term pro-rating.
+      try { await applyCurrentTermClassFees(schoolId, student.id, classId, { prorate: false }); } catch { /* ignore */ }
 
       // Previous-term balances carried forward, per category.
       let balanceAdded = 0;

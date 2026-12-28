@@ -130,9 +130,10 @@ export async function PATCH(
       if (error) return NextResponse.json({ error: "Saved details, but failed to change role" }, { status: 400 });
     }
 
-    // Removed staff no longer teach their classes.
+    // Removed staff no longer teach their classes or subjects.
     if (update.status === "terminated") {
       await db.from("classes").update({ teacher_id: null }).eq("teacher_id", id).eq("school_id", schoolId);
+      await db.from("teacher_subject_assignments").delete().eq("teacher_id", id);
     }
 
     const { data } = await db
