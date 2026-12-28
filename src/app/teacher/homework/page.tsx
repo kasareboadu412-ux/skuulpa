@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { BookOpen, Plus, X, Calendar } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BookOpen, Plus, X, Calendar, Paperclip, FileText, Trash2, Inbox } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { FILE_ACCEPT, MAX_FILES, formatBytes, type HomeworkFile, type HomeworkFileLink } from "@/lib/homework-files-shared";
+import { uploadHomeworkFiles } from "@/lib/homework-upload";
+import { HandInsPanel } from "./hand-ins-panel";
 
 interface ClassOption { id: string; name: string }
 interface SubjectOption { id: string; name: string }
@@ -28,7 +31,21 @@ interface Homework {
   created_at: string;
   class?: ClassOption | null;
   subject?: SubjectOption | null;
+  max_score?: number | null;
+  attachments?: HomeworkFileLink[];
   homework_views?: Array<{ count: number }>;
+  homework_submissions?: Array<{ count: number }>;
+}
+
+/** Save a homework's full file list (files left out are deleted). */
+async function saveAttachments(homeworkId: string, files: HomeworkFile[]): Promise<string | null> {
+  const res = await fetch(`/api/homework/${homeworkId}/attachments`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ attachments: files.map((f) => ({ path: f.path, name: f.name })) }),
+  });
+  const json = await res.json().catch(() => ({}));
+  return res.ok ? null : json.error || "Failed to save the files";
 }
 
 interface TeacherMe {
@@ -53,7 +70,13 @@ export default function TeacherHomeworkPage() {
     class_id: "",
     subject_id: "",
     due_date: "",
+    max_score: "10",
   });
+  const [picked, setPicked] = useState<File[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [handIns, setHandIns] = useState<Homework | null>(null);
+  const attachInput = useRef<HTMLInputElement>(null);
+  const attachTarget = useRef<Homework | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,18 +127,73 @@ export default function TeacherHomeworkPage() {
           subject_id: form.subject_id || null,
           teacher_id: teacherId,
           due_date: form.due_date || null,
+          max_score: form.max_score || null,
         }),
       });
       const data = await res.json();
       if (!res.ok) { toast.error(data.error || "Failed to create homework"); return; }
-      toast.success("Homework assigned");
+
+      if (picked.length > 0) {
+        const hwId = data.data.id as string;
+        const up = await uploadHomeworkFiles(`/api/homework/${hwId}/attachments`, {}, picked);
+        const problem = "error" in up ? up.error : await saveAttachments(hwId, up.files);
+        if (problem) toast.error(`Homework assigned, but the files were not attached: ${problem}`);
+        else toast.success("Homework assigned with files");
+      } else {
+        toast.success("Homework assigned");
+      }
       setShowDialog(false);
-      setForm({ title: "", description: "", class_id: "", subject_id: "", due_date: "" });
+      setForm({ title: "", description: "", class_id: "", subject_id: "", due_date: "", max_score: "10" });
+      setPicked([]);
       void load();
     } catch {
       toast.error("Network error");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const addFiles = async (hw: Homework, files: File[]) => {
+    if (files.length === 0) return;
+    const current = hw.attachments ?? [];
+    if (current.length + files.length > MAX_FILES) { toast.error(`At most ${MAX_FILES} files per homework`); return; }
+    setBusyId(hw.id);
+    try {
+      const up = await uploadHomeworkFiles(`/api/homework/${hw.id}/attachments`, {}, files);
+      if ("error" in up) { toast.error(up.error); return; }
+      const problem = await saveAttachments(hw.id, [...current, ...up.files]);
+      if (problem) { toast.error(problem); return; }
+      toast.success(files.length === 1 ? "File attached" : `${files.length} files attached`);
+      void load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const removeFile = async (hw: Homework, path: string) => {
+    if (!window.confirm("Remove this file? Parents will no longer be able to download it.")) return;
+    setBusyId(hw.id);
+    try {
+      const problem = await saveAttachments(hw.id, (hw.attachments ?? []).filter((f) => f.path !== path));
+      if (problem) { toast.error(problem); return; }
+      toast.success("File removed");
+      void load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const deleteHomework = async (hw: Homework) => {
+    if (!window.confirm(`Delete "${hw.title}"? Its files and every pupil's hand-in will be deleted too.`)) return;
+    setBusyId(hw.id);
+    try {
+      const res = await fetch(`/api/homework/${hw.id}`, { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) { toast.error(json.error || "Failed to delete"); return; }
+      toast.success("Homework deleted");
+      void load();
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -154,14 +232,56 @@ export default function TeacherHomeworkPage() {
                   {h.due_date && <Badge variant="warning"><Calendar className="h-3 w-3 mr-1" />{formatDate(h.due_date)}</Badge>}
                 </div>
               </CardHeader>
-              {h.description && <CardContent><p className="text-sm text-gray-600">{h.description}</p></CardContent>}
-              <CardFooter className="text-xs text-gray-500">
-                Views: {h.homework_views?.[0]?.count ?? 0} · Assigned {formatDate(h.created_at)}
+              <CardContent className="space-y-3">
+                {h.description && <p className="text-sm text-gray-600">{h.description}</p>}
+                {(h.attachments ?? []).length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {(h.attachments ?? []).map((f) => (
+                      <span key={f.path} className="inline-flex items-center gap-1 rounded-md border bg-gray-50 pl-2 pr-1 py-1 text-xs">
+                        <FileText className="h-3 w-3 text-gray-500" />
+                        <a href={f.url ?? "#"} target="_blank" rel="noreferrer" className="hover:underline max-w-[180px] truncate">{f.name}</a>
+                        <span className="text-gray-400">{formatBytes(f.size)}</span>
+                        <button type="button" aria-label={`Remove ${f.name}`} className="rounded p-0.5 text-gray-400 hover:bg-red-50 hover:text-red-600" disabled={busyId === h.id} onClick={() => removeFile(h, f.path)}>
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+              <CardFooter className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+                <span>Seen by {h.homework_views?.[0]?.count ?? 0} parents · Assigned {formatDate(h.created_at)}</span>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setHandIns(h)}>
+                    <Inbox className="h-3.5 w-3.5 mr-1" />Hand-ins ({h.homework_submissions?.[0]?.count ?? 0})
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={busyId === h.id} onClick={() => { attachTarget.current = h; attachInput.current?.click(); }}>
+                    <Paperclip className="h-3.5 w-3.5 mr-1" />{busyId === h.id ? "Working…" : "Attach files"}
+                  </Button>
+                  <Button variant="ghost" size="sm" className="text-red-600 hover:text-red-700" disabled={busyId === h.id} onClick={() => deleteHomework(h)} aria-label={`Delete ${h.title}`}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </CardFooter>
             </Card>
           ))}
         </div>
       )}
+
+      <input
+        ref={attachInput}
+        type="file"
+        multiple
+        accept={FILE_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          if (attachTarget.current) void addFiles(attachTarget.current, files);
+        }}
+      />
+
+      {handIns && <HandInsPanel homework={handIns} onClose={() => { setHandIns(null); void load(); }} />}
 
       {showDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -202,13 +322,43 @@ export default function TeacherHomeworkPage() {
                   </Select>
                 </div>
               )}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Due Date</Label>
+                  <Input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+                </div>
+                <div className="space-y-2">
+                  <Label>Marked out of</Label>
+                  <Input type="number" min={1} value={form.max_score} onChange={(e) => setForm({ ...form, max_score: e.target.value })} />
+                </div>
+              </div>
               <div className="space-y-2">
-                <Label>Due Date</Label>
-                <Input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+                <Label>Files for pupils (optional)</Label>
+                <Input
+                  type="file"
+                  multiple
+                  accept={FILE_ACCEPT}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = "";
+                    setPicked((p) => [...p, ...files].slice(0, MAX_FILES));
+                  }}
+                />
+                <p className="text-xs text-gray-500">Worksheets as photos, PDF, Word or PowerPoint. Up to {MAX_FILES} files, 10 MB each.</p>
+                {picked.length > 0 && (
+                  <ul className="space-y-1">
+                    {picked.map((f, i) => (
+                      <li key={`${f.name}-${i}`} className="flex items-center justify-between rounded border px-2 py-1 text-xs">
+                        <span className="truncate">{f.name} <span className="text-gray-400">{formatBytes(f.size)}</span></span>
+                        <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setPicked((p) => p.filter((_, j) => j !== i))}><X className="h-3 w-3" /></button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </CardContent>
             <CardFooter className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowDialog(false)} disabled={saving}>Cancel</Button>
+              <Button variant="outline" onClick={() => { setShowDialog(false); setPicked([]); }} disabled={saving}>Cancel</Button>
               <Button onClick={handleCreate} disabled={saving}>{saving ? "Saving..." : "Assign"}</Button>
             </CardFooter>
           </Card>
