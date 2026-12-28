@@ -71,6 +71,7 @@ export async function GET() {
 
     return NextResponse.json({
       data: {
+        role: auth.role,
         teacher,
         owned_classes: ownedClasses ?? [],
         subject_assignments: subjectAssignments ?? [],

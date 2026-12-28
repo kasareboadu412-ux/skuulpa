@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { toast } from "sonner";
 import { LateFeesDialog } from "./late-fees-dialog";
+import { MomoImportDialog } from "./momo-import-dialog";
 import {
   Search,
   Plus,
@@ -842,12 +843,14 @@ function AssignPanel({
 
 export default function FeesPage() {
   const [activeTab, setActiveTab] = useState<"structures" | "assign" | "assignments" | "ledger">("structures");
+  const [showMomoImport, setShowMomoImport] = useState(false);
   const [showLateFees, setShowLateFees] = useState(false);
   const [loading, setLoading] = useState(true);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [terms, setTerms] = useState<TermRow[]>([]);
   const [assignments, setAssignments] = useState<FeeAssignmentRow[]>([]);
+  const [paidByStudent, setPaidByStudent] = useState<Record<string, number> | null>(null);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
 
   const [showFeeModal, setShowFeeModal] = useState(false);
@@ -873,7 +876,7 @@ export default function FeesPage() {
       if (sRes.ok) setStructures(sData.data ?? []);
       if (cRes.ok) setClasses((cData.data ?? []).map((c: ClassRow) => ({ id: c.id, name: c.name })));
       if (tRes.ok) setTerms(tData.data ?? []);
-      if (aRes.ok) setAssignments(aData.data ?? []);
+      if (aRes.ok) { setAssignments(aData.data ?? []); setPaidByStudent(aData.paid_by_student ?? null); }
       if (pRes.ok) setPayments(pData.data ?? []);
     } catch {
       toast.error("Failed to load fees data");
@@ -923,13 +926,15 @@ export default function FeesPage() {
       }
     }
     for (const row of map.values()) {
+      // Count every confirmed payment for the child, not only those tied to one fee line.
+      if (paidByStudent) row.paid = paidByStudent[row.student_id] ?? 0;
       row.balance = Math.max(0, row.totalFee - row.paid);
       if (row.balance <= 0) row.status = "paid";
       else if (row.paid > 0) row.status = "partial";
       else row.status = "overdue";
     }
     return Array.from(map.values());
-  }, [assignments]);
+  }, [assignments, paidByStudent]);
 
   const filteredRows = studentRows.filter((r) => {
     const s = searchQuery.toLowerCase();
@@ -1002,12 +1007,19 @@ export default function FeesPage() {
             <CreditCard className="h-4 w-4 mr-1" />
             Record Payment
           </Button>
+          <Button variant="outline" onClick={() => setShowMomoImport(true)}>
+            <Smartphone className="h-4 w-4 mr-1" />
+            Import MoMo
+          </Button>
           <Button variant="outline" onClick={() => setShowLateFees(true)}>
             <AlarmClock className="h-4 w-4 mr-1" />
             Late fees
           </Button>
         </div>
       </div>
+      {showMomoImport && (
+        <MomoImportDialog onClose={() => setShowMomoImport(false)} onRecorded={() => void loadAll()} />
+      )}
       {showLateFees && (
         <LateFeesDialog onClose={() => setShowLateFees(false)} onCharged={() => void loadAll()} />
       )}

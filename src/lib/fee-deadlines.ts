@@ -1,4 +1,5 @@
 import { getServiceClient } from "./supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { defaultLateFeeDate } from "./fee-dates";
 
 export { defaultLateFeeDate };
@@ -107,14 +108,15 @@ export async function balances(db: Db, studentIds: string[]): Promise<Map<string
   const out = new Map<string, number>(studentIds.map((id) => [id, 0]));
   for (let i = 0; i < studentIds.length; i += 200) {
     const chunk = studentIds.slice(i, i + 200);
-    const { data: charges } = await db
-      .from("fee_assignments").select("student_id, amount_after_discount").in("student_id", chunk);
-    for (const c of (charges ?? []) as Array<{ student_id: string; amount_after_discount: number | null }>) {
+    // 200 children have well over 1,000 fee lines across terms: read every page.
+    const { data: charges } = await fetchAll<{ student_id: string; amount_after_discount: number | null }>((from, to) =>
+      db.from("fee_assignments").select("id, student_id, amount_after_discount").in("student_id", chunk).order("id").range(from, to));
+    for (const c of charges) {
       out.set(c.student_id, (out.get(c.student_id) ?? 0) + Number(c.amount_after_discount ?? 0));
     }
-    const { data: paid } = await db
-      .from("fee_payments").select("student_id, amount_paid").in("student_id", chunk).eq("status", "confirmed");
-    for (const p of (paid ?? []) as Array<{ student_id: string; amount_paid: number }>) {
+    const { data: paid } = await fetchAll<{ student_id: string; amount_paid: number }>((from, to) =>
+      db.from("fee_payments").select("id, student_id, amount_paid").in("student_id", chunk).eq("status", "confirmed").order("id").range(from, to));
+    for (const p of paid) {
       out.set(p.student_id, (out.get(p.student_id) ?? 0) - Number(p.amount_paid));
     }
   }

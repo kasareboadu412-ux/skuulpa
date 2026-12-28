@@ -17,7 +17,7 @@ export type SuperAdminAuthContext = {
   userId: string;
 };
 
-const STAFF_ROLES = new Set(["proprietor", "admin", "teacher"]);
+const STAFF_ROLES = new Set(["proprietor", "admin", "teacher", "accountant"]);
 
 type AuthUserLike = {
   id: string;
@@ -121,6 +121,23 @@ export async function requireStaff(): Promise<StaffAuthContext | NextResponse> {
 /** True when the staff member may manage school-wide data (not plain teachers). */
 export function isSchoolAdmin(role: string): boolean {
   return role === "proprietor" || role === "admin";
+}
+
+/** Owners, admins and accountants: may handle fees, expenses and payroll. */
+export function isFinanceStaff(role: string): boolean {
+  return isSchoolAdmin(role) || role === "accountant";
+}
+
+/**
+ * Require someone who handles the school's money (owner, admin or accountant).
+ */
+export async function requireFinance(): Promise<StaffAuthContext | NextResponse> {
+  const auth = await requireStaff();
+  if (auth instanceof NextResponse) return auth;
+  if (!isFinanceStaff(auth.role)) {
+    return NextResponse.json({ error: "Only the school's admins or accountant can do this" }, { status: 403 });
+  }
+  return auth;
 }
 
 /**

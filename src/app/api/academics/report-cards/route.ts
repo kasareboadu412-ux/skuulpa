@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchAll } from "@/lib/fetch-all";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
 
@@ -188,10 +189,14 @@ export async function POST(request: NextRequest) {
     const assessmentIds = assessments.map((a) => a.id);
 
     // All scores for the class (one query) + all active students.
-    const [{ data: allScores }, { data: classStudents }] = await Promise.all([
-      supabase.from("assessment_scores").select("student_id, assessment_id, score").in("assessment_id", assessmentIds),
-      supabase.from("students").select("id, first_name, last_name, admission_number").eq("class_id", classId).eq("school_id", schoolId).eq("status", "active"),
-    ]);
+    // A class easily has more scores than the 1,000 rows one request returns.
+    const { data: allScores, error: scoreError } = await fetchAll<{ student_id: string; assessment_id: string; score: number | null }>(
+      (from, to) => supabase.from("assessment_scores").select("student_id, assessment_id, score")
+        .in("assessment_id", assessmentIds).order("id").range(from, to)
+    );
+    if (scoreError) return NextResponse.json({ error: "Failed to load scores" }, { status: 400 });
+    const { data: classStudents } = await supabase
+      .from("students").select("id, first_name, last_name, admission_number").eq("class_id", classId).eq("school_id", schoolId).eq("status", "active");
 
     const students = classStudents ?? [];
     if (students.length === 0) return NextResponse.json({ error: "No active students in this class" }, { status: 404 });
@@ -199,7 +204,7 @@ export async function POST(request: NextRequest) {
     // Build per-student score maps.
     const scoresByStudent = new Map<string, Map<string, number>>();
     for (const s of students) scoresByStudent.set(s.id, new Map());
-    for (const sc of allScores ?? []) {
+    for (const sc of allScores) {
       const m = scoresByStudent.get(sc.student_id);
       if (m && sc.score !== null) m.set(sc.assessment_id, Number(sc.score));
     }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchAll } from "@/lib/fetch-all";
 import { findYoungerSiblings, getFeeSettings, withSiblingDiscount } from "@/lib/fee-discounts";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
+import { requireStaff, requireFinance } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -16,28 +17,43 @@ export async function GET(request: NextRequest) {
     const student_id = searchParams.get("student_id");
     const term_id = searchParams.get("term_id");
 
-    // Scope via inner join on student → school
-    let query = supabase
-      .from("fee_assignments")
-      .select(
-        "*, student:students!inner(id, first_name, last_name, school_id, class:classes(*)), fee_structure:fee_structures(*), term:terms(*), fee_payments(*)"
-      )
-      .eq("student.school_id", schoolId)
-      .order("created_at", { ascending: false });
-
-    if (student_id) query = query.eq("student_id", student_id);
-    if (term_id) query = query.eq("term_id", term_id);
-
-    const { data, error } = await query;
+    // Scope via inner join on student → school. A school has more fee lines
+    // than one request returns, so read them page by page.
+    const { data, error } = await fetchAll((from, to) => {
+      let query = supabase
+        .from("fee_assignments")
+        .select(
+          "*, student:students!inner(id, first_name, last_name, school_id, admission_number, parent_primary_phone, class:classes(*)), fee_structure:fee_structures(*), term:terms(*), fee_payments(*)"
+        )
+        .eq("student.school_id", schoolId);
+      if (student_id) query = query.eq("student_id", student_id);
+      if (term_id) query = query.eq("term_id", term_id);
+      return query.order("created_at", { ascending: false }).order("id").range(from, to);
+    });
     if (error) return NextResponse.json({ error: "Failed to fetch fee assignments" }, { status: 400 });
-    return NextResponse.json({ data });
+
+    // Confirmed payments per child. Many payments (MoMo imports, a payment
+    // not tied to one fee line) count against the child's whole bill.
+    const { data: paid } = await fetchAll<{ student_id: string; amount_paid: number }>((from, to) => {
+      let query = supabase
+        .from("fee_payments")
+        .select("id, student_id, amount_paid, student:students!inner(school_id)")
+        .eq("student.school_id", schoolId)
+        .eq("status", "confirmed");
+      if (student_id) query = query.eq("student_id", student_id);
+      return query.order("id").range(from, to);
+    });
+    const paid_by_student: Record<string, number> = {};
+    for (const p of paid) paid_by_student[p.student_id] = Math.round(((paid_by_student[p.student_id] ?? 0) + Number(p.amount_paid)) * 100) / 100;
+
+    return NextResponse.json({ data, paid_by_student });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireSchoolAdmin();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 

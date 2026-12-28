@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     if (limitError) return NextResponse.json({ error: limitError, code: "plan_limit" }, { status: 403 });
 
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const role = body.role === "admin" ? "admin" : "teacher";
+    const role = body.role === "admin" || body.role === "accountant" ? body.role : "teacher";
 
     // Strip fields we want to control here
     const providedPassword = body.password;

@@ -16,7 +16,7 @@ export async function GET() {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { schoolId, role } = auth;
-  if (role !== "proprietor" && role !== "admin") {
+  if (role !== "proprietor" && role !== "admin" && role !== "accountant") {
     return NextResponse.json({ error: "Admin only" }, { status: 403 });
   }
 
@@ -36,7 +36,7 @@ export async function PUT(request: NextRequest) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { schoolId, role } = auth;
-  if (role !== "proprietor" && role !== "admin") {
+  if (role !== "proprietor" && role !== "admin" && role !== "accountant") {
     return NextResponse.json({ error: "Admin only" }, { status: 403 });
   }
 
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { schoolId, role } = auth;
-  if (role !== "proprietor" && role !== "admin") {
+  if (role !== "proprietor" && role !== "admin" && role !== "accountant") {
     return NextResponse.json({ error: "Admin only" }, { status: 403 });
   }
 

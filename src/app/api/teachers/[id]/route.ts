@@ -103,13 +103,13 @@ export async function PATCH(
     // ── Role (stored on the login account, not the teachers row) ──
     let newRole: string | null = null;
     if (body.role !== undefined && body.role !== currentRole) {
-      if (body.role !== "teacher" && body.role !== "admin") {
-        return NextResponse.json({ error: "Role must be teacher or admin" }, { status: 400 });
+      if (body.role !== "teacher" && body.role !== "admin" && body.role !== "accountant") {
+        return NextResponse.json({ error: "Role must be teacher, admin or accountant" }, { status: 400 });
       }
       if (isOwner) return NextResponse.json({ error: "The school owner's role can't be changed." }, { status: 403 });
       if (isSelf) return NextResponse.json({ error: "You can't change your own role." }, { status: 403 });
       if (!row.user_id) {
-        return NextResponse.json({ error: "This teacher has no login account, so they can't be an admin." }, { status: 400 });
+        return NextResponse.json({ error: "This person has no login account, so their role can't change." }, { status: 400 });
       }
       newRole = body.role;
     }

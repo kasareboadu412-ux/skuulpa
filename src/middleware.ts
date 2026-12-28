@@ -109,6 +109,8 @@ function roleOf(user: { app_metadata?: Record<string, unknown>; user_metadata?: 
   return typeof r === "string" && r ? r : undefined;
 }
 
+const ACCOUNTANT_PAGES = ["/dashboard/fees", "/dashboard/expenses", "/dashboard/payroll", "/dashboard/reports"];
+
 /**
  * Get the default dashboard redirect for a given user role.
  */
@@ -119,6 +121,8 @@ function getDefaultRedirect(role: string | undefined): string {
       return "/dashboard";
     case "teacher":
       return "/teacher";
+    case "accountant":
+      return "/dashboard/fees";
     case "parent":
       return "/parent";
     default:
@@ -135,6 +139,11 @@ function hasRouteAccess(pathname: string, role: string | undefined): boolean {
   // Proprietors and admins can access dashboard and admin routes
   if (role === "proprietor" || role === "admin") {
     return pathname.startsWith("/dashboard") || pathname.startsWith("/admin");
+  }
+
+  // Accountants: the money pages only
+  if (role === "accountant") {
+    return ACCOUNTANT_PAGES.some((p) => pathname === p || pathname.startsWith(p + "/"));
   }
 
   // Teachers can access teacher routes

@@ -43,7 +43,7 @@ interface Teacher {
   employee_id: string | null;
   status: "active" | "suspended" | "terminated";
   created_at: string;
-  role?: "proprietor" | "admin" | "teacher";
+  role?: "proprietor" | "admin" | "teacher" | "accountant";
   has_login?: boolean;
   classes?: Array<{ id: string; name: string }>;
   teacher_subject_assignments?: Array<{ subject?: { name: string } | null }>;
@@ -68,7 +68,7 @@ export default function TeachersPage() {
   const [editTarget, setEditTarget] = useState<Teacher | null>(null);
   const [editForm, setEditForm] = useState({ first_name: "", last_name: "", phone: "", employee_id: "" });
   const [confirmAction, setConfirmAction] = useState<
-    | { teacher: Teacher; kind: "suspend" | "reactivate" | "remove" | "make_admin" | "make_teacher" | "reset_password" }
+    | { teacher: Teacher; kind: "suspend" | "reactivate" | "remove" | "make_admin" | "make_teacher" | "make_accountant" | "reset_password" }
     | null
   >(null);
   const [credentialTitle, setCredentialTitle] = useState("Teacher login credentials");
@@ -197,6 +197,7 @@ export default function TeachersPage() {
       remove: [{ status: "terminated" }, `${name} removed`],
       make_admin: [{ role: "admin" }, `${name} is now an admin`],
       make_teacher: [{ role: "teacher" }, `${name} is now a teacher`],
+      make_accountant: [{ role: "accountant" }, `${name} is now the accountant`],
     } as const;
     const [body, msg] = map[kind];
     const ok = await patchTeacher(teacher.id, body, msg);
@@ -222,8 +223,13 @@ export default function TeachersPage() {
       text: "Admins can use the school dashboard: students, fees, staff and settings.",
       button: "Make admin",
     },
+    make_accountant: {
+      title: "Make this person an accountant?",
+      text: "Accountants use the school dashboard for money only: fees, MoMo imports, accounting, payroll and reports. They can't change students, staff or settings.",
+      button: "Make accountant",
+    },
     make_teacher: {
-      title: "Change this admin to a teacher?",
+      title: "Change this person to a teacher?",
       text: "They will lose access to the school dashboard and use the teacher portal only.",
       button: "Make teacher",
     },
@@ -409,6 +415,7 @@ export default function TeachersPage() {
                         <span>{teacher.first_name} {teacher.last_name}</span>
                         {teacher.role === "proprietor" && <Badge variant="secondary">Owner</Badge>}
                         {teacher.role === "admin" && <Badge variant="secondary">Admin</Badge>}
+                        {teacher.role === "accountant" && <Badge variant="secondary">Accountant</Badge>}
                       </div>
                     </TableCell>
                     <TableCell>{teacher.employee_id ?? "—"}</TableCell>
@@ -440,17 +447,23 @@ export default function TeachersPage() {
                           {teacher.role !== "proprietor" && (
                             <>
                               {teacher.has_login && teacher.status === "active" && (
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    setConfirmAction({ teacher, kind: teacher.role === "admin" ? "make_teacher" : "make_admin" })
-                                  }
-                                >
-                                  {teacher.role === "admin" ? (
-                                    <><ShieldOff className="w-4 h-4 mr-2" />Make teacher</>
-                                  ) : (
-                                    <><ShieldCheck className="w-4 h-4 mr-2" />Make admin</>
+                                <>
+                                  {teacher.role !== "admin" && (
+                                    <DropdownMenuItem onSelect={() => setConfirmAction({ teacher, kind: "make_admin" })}>
+                                      <ShieldCheck className="w-4 h-4 mr-2" />Make admin
+                                    </DropdownMenuItem>
                                   )}
-                                </DropdownMenuItem>
+                                  {teacher.role !== "accountant" && (
+                                    <DropdownMenuItem onSelect={() => setConfirmAction({ teacher, kind: "make_accountant" })}>
+                                      <ShieldCheck className="w-4 h-4 mr-2" />Make accountant
+                                    </DropdownMenuItem>
+                                  )}
+                                  {(teacher.role === "admin" || teacher.role === "accountant") && (
+                                    <DropdownMenuItem onSelect={() => setConfirmAction({ teacher, kind: "make_teacher" })}>
+                                      <ShieldOff className="w-4 h-4 mr-2" />Make teacher
+                                    </DropdownMenuItem>
+                                  )}
+                                </>
                               )}
                               <DropdownMenuSeparator />
                               {teacher.status === "active" ? (

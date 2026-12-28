@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchAll } from "@/lib/fetch-all";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
 
@@ -38,17 +39,18 @@ export async function GET(request: NextRequest) {
     const dateTo = searchParams.get("date_to");
 
     // ── Income: confirmed / partial fee payments for this school ──
-    let incomeQuery = supabase
-      .from("fee_payments")
-      .select(
-        "id, amount_paid, payment_method, payment_date, status, receipt_number, student:students!inner(school_id, first_name, last_name), fee_assignment:fee_assignments(fee_structure:fee_structures(category))"
-      )
-      .eq("student.school_id", schoolId)
-      .in("status", ["confirmed", "partial"])
-      .order("payment_date", { ascending: false });
-
-    if (dateFrom) incomeQuery = incomeQuery.gte("payment_date", dateFrom);
-    if (dateTo) incomeQuery = incomeQuery.lte("payment_date", `${dateTo}T23:59:59`);
+    const incomeQuery = fetchAll((from, to) => {
+      let q = supabase
+        .from("fee_payments")
+        .select(
+          "id, amount_paid, payment_method, payment_date, status, receipt_number, student:students!inner(school_id, first_name, last_name), fee_assignment:fee_assignments(fee_structure:fee_structures(category))"
+        )
+        .eq("student.school_id", schoolId)
+        .in("status", ["confirmed", "partial"]);
+      if (dateFrom) q = q.gte("payment_date", dateFrom);
+      if (dateTo) q = q.lte("payment_date", `${dateTo}T23:59:59`);
+      return q.order("payment_date", { ascending: false }).order("id").range(from, to);
+    });
 
     // ── Expenses for this school ──
     let expenseQuery = supabase

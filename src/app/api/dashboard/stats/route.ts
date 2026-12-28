@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchAll } from "@/lib/fetch-all";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
@@ -56,17 +57,15 @@ export async function GET(request: NextRequest) {
     ]);
 
     // Fee collection stats — scoped via inner join
-    let feeQuery = supabase
-      .from("fee_payments")
-      .select("amount_paid, status, student:students!inner(school_id)")
-      .eq("student.school_id", schoolId)
-      .in("status", ["confirmed", "pending"]);
-
-    if (term_id) {
-      feeQuery = feeQuery.eq("fee_assignment.term_id", term_id);
-    }
-
-    const { data: allPayments } = await feeQuery;
+    const { data: allPayments } = await fetchAll<{ amount_paid: number; status: string }>((from, to) => {
+      let feeQuery = supabase
+        .from("fee_payments")
+        .select("id, amount_paid, status, student:students!inner(school_id)")
+        .eq("student.school_id", schoolId)
+        .in("status", ["confirmed", "pending"]);
+      if (term_id) feeQuery = feeQuery.eq("fee_assignment.term_id", term_id);
+      return feeQuery.order("id").range(from, to);
+    });
 
     const totalCollected = (allPayments ?? [])
       .filter((p: { status: string }) => p.status === "confirmed")
@@ -75,10 +74,11 @@ export async function GET(request: NextRequest) {
       .filter((p: { status: string }) => p.status === "pending")
       .reduce((sum: number, p: { amount_paid: number }) => sum + Number(p.amount_paid), 0);
 
-    const { data: totalCharged } = await supabase
-      .from("fee_assignments")
-      .select("amount_after_discount, student:students!inner(school_id)")
-      .eq("student.school_id", schoolId);
+    const { data: totalCharged } = await fetchAll<{ amount_after_discount: number }>((from, to) =>
+      supabase.from("fee_assignments")
+        .select("id, amount_after_discount, student:students!inner(school_id)")
+        .eq("student.school_id", schoolId)
+        .order("id").range(from, to));
 
     const totalFeeCharged =
       (totalCharged ?? []).reduce((sum: number, fa: { amount_after_discount: number }) => sum + Number(fa.amount_after_discount ?? 0), 0);

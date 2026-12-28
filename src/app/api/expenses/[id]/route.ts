@@ -15,7 +15,7 @@ export async function DELETE(
   if (auth instanceof NextResponse) return auth;
   const { schoolId, role } = auth;
 
-  if (role !== "proprietor" && role !== "admin") {
+  if (role !== "proprietor" && role !== "admin" && role !== "accountant") {
     return NextResponse.json({ error: "Only an admin can delete expenses" }, { status: 403 });
   }
 
