@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   LogOut,
   User,
+  Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +34,7 @@ const navItems = [
   { label: "Schemes of Work", href: "/teacher/schemes", icon: BookText },
   { label: "Students", href: "/teacher/students", icon: Users },
   { label: "Behavior", href: "/teacher/behavior", icon: AlertTriangle },
+  { label: "My Payslips", href: "/teacher/payslips", icon: Wallet },
 ];
 
 export default function TeacherLayout({ children }: { children: React.ReactNode }) {

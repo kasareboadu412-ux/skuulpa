@@ -23,7 +23,7 @@ export async function POST() {
     const run = await lateFees(auth.schoolId, true);
     if (!run.term) return NextResponse.json({ error: "No current term is set" }, { status: 400 });
     if (run.amount <= 0) return NextResponse.json({ error: "Set a late fee amount in Settings → Fee Settings first" }, { status: 400 });
-    if (!run.due) return NextResponse.json({ error: `Fees aren't overdue yet — they're due on ${run.term.due_date}` }, { status: 400 });
+    if (!run.due) return NextResponse.json({ error: `Late fees start on ${run.term.late_fee_date}` }, { status: 400 });
     return NextResponse.json({ data: run });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

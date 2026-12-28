@@ -1,17 +1,22 @@
 import { getServiceClient } from "./supabase-server";
+import { defaultLateFeeDate } from "./fee-dates";
+
+export { defaultLateFeeDate };
 
 type Db = ReturnType<typeof getServiceClient>;
 
 /**
  * Early-payment discount and late fee.
  *
- * Each term's fees are due a set number of days after the term starts
- * (school setting `fee_due_days`, default 30).
- * - Early payment: a family that clears the student's whole balance on or
- *   before the due date gets `early_payment_discount_pct` off that term's
- *   tuition, credited as an "Early Payment Discount" line.
- * - Late fee: after the due date, an admin can charge `late_fee_amount` once
- *   per term to every student who still owes, as a "Late Payment Fee" line.
+ * - Early payment: a family that clears the student's whole balance within
+ *   `fee_due_days` of the term starting (default 30) gets
+ *   `early_payment_discount_pct` off that term's tuition, credited as an
+ *   "Early Payment Discount" line.
+ * - Late fee: from each term's late-fee date (school setting
+ *   `late_fee_dates[termId]`; by default one month before the term ends, so
+ *   it hits those still paying in the term's last month) an admin can charge
+ *   `late_fee_amount` once per term to every student who still owes, as a
+ *   "Late Payment Fee" line.
  *
  * Both are one-off lines on the student's account: they are never repeated
  * into the next term or copied to new students.
@@ -29,6 +34,7 @@ export interface DeadlineSettings {
   earlyPaymentDiscountPct: number;
   lateFeeAmount: number;
   feeDueDays: number;
+  lateFeeDates: Record<string, string>; // termId → YYYY-MM-DD
 }
 
 export async function getDeadlineSettings(db: Db, schoolId: string): Promise<DeadlineSettings> {
@@ -39,27 +45,48 @@ export async function getDeadlineSettings(db: Db, schoolId: string): Promise<Dea
     earlyPaymentDiscountPct: Math.min(100, Math.max(0, num(s.early_payment_discount_pct, 0))),
     lateFeeAmount: Math.max(0, num(s.late_fee_amount, 0)),
     feeDueDays: Math.min(366, Math.max(0, Math.round(num(s.fee_due_days, 30)))),
+    lateFeeDates: cleanDates(s.late_fee_dates),
   };
+}
+
+function cleanDates(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (v && typeof v === "object") {
+    for (const [k, d] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) out[k] = d;
+    }
+  }
+  return out;
 }
 
 export interface TermDue {
   id: string;
   name: string;
   start_date: string;
-  due_date: string; // YYYY-MM-DD
+  due_date: string; // early-payment deadline, YYYY-MM-DD
+  late_fee_date: string; // late fees can be charged from this day
+  late_fee_date_is_default: boolean;
 }
 
-export async function currentTermDue(db: Db, schoolId: string, feeDueDays: number): Promise<TermDue | null> {
+export async function currentTermDue(db: Db, schoolId: string, settings: DeadlineSettings): Promise<TermDue | null> {
   const { data } = await db
     .from("terms")
-    .select("id, name, start_date, academic_year:academic_years!inner(school_id)")
+    .select("id, name, start_date, end_date, academic_year:academic_years!inner(school_id)")
     .eq("is_current", true)
     .eq("academic_year.school_id", schoolId)
     .maybeSingle();
-  const t = data as { id: string; name: string; start_date: string } | null;
-  if (!t?.start_date) return null;
-  const due = new Date(Date.parse(t.start_date) + feeDueDays * 86_400_000).toISOString().slice(0, 10);
-  return { id: t.id, name: t.name, start_date: t.start_date, due_date: due };
+  const t = data as { id: string; name: string; start_date: string; end_date: string } | null;
+  if (!t?.start_date || !t.end_date) return null;
+  const due = new Date(Date.parse(t.start_date) + settings.feeDueDays * 86_400_000).toISOString().slice(0, 10);
+  const custom = settings.lateFeeDates[t.id];
+  return {
+    id: t.id,
+    name: t.name,
+    start_date: t.start_date,
+    due_date: due,
+    late_fee_date: custom ?? defaultLateFeeDate(t.end_date),
+    late_fee_date_is_default: !custom,
+  };
 }
 
 /** Find or create the hidden fee structure that holds one kind of one-off line. */
@@ -108,7 +135,7 @@ export async function applyEarlyPaymentDiscount(
   const db = getServiceClient();
   const settings = await getDeadlineSettings(db, schoolId);
   if (settings.earlyPaymentDiscountPct <= 0) return 0;
-  const term = await currentTermDue(db, schoolId, settings.feeDueDays);
+  const term = await currentTermDue(db, schoolId, settings);
   if (!term) return 0;
   const day = (paidOn ? String(paidOn) : new Date().toISOString()).slice(0, 10);
   if (day > term.due_date) return 0;
@@ -146,21 +173,21 @@ export async function applyEarlyPaymentDiscount(
 export interface LateFeeRun {
   term: TermDue | null;
   amount: number;
-  due: boolean; // the due date has passed
+  due: boolean; // the late-fee date has arrived
   overdue: Array<{ student_id: string; name: string; balance: number }>;
   charged: number;
 }
 
 /**
- * Students who still owe after the current term's due date and have not yet
+ * Students who still owe on or after the current term's late-fee date and have not yet
  * been charged this term's late fee. With `charge`, add the fee to each.
  */
 export async function lateFees(schoolId: string, charge: boolean): Promise<LateFeeRun> {
   const db = getServiceClient();
   const settings = await getDeadlineSettings(db, schoolId);
-  const term = await currentTermDue(db, schoolId, settings.feeDueDays);
+  const term = await currentTermDue(db, schoolId, settings);
   const today = new Date().toISOString().slice(0, 10);
-  const run: LateFeeRun = { term, amount: settings.lateFeeAmount, due: !!term && today > term.due_date, overdue: [], charged: 0 };
+  const run: LateFeeRun = { term, amount: settings.lateFeeAmount, due: !!term && today >= term.late_fee_date, overdue: [], charged: 0 };
   if (!term || !run.due || settings.lateFeeAmount <= 0) return run;
 
   const { data: students } = await db
