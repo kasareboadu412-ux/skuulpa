@@ -14,7 +14,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Save, School, CreditCard, BookOpen, GraduationCap, Plus, Edit, Trash2, X, MessageSquare } from "lucide-react";
+import { Save, School, CreditCard, BookOpen, GraduationCap, Plus, Edit, Trash2, X, MessageSquare, CalendarDays } from "lucide-react";
+import { TermsTab } from "./terms-tab";
 
 interface SchoolSettings {
   id: string;
@@ -173,7 +174,7 @@ export default function SettingsPage() {
           <h1 className="text-3xl font-bold">Settings</h1>
           <p className="text-gray-500 mt-1">Manage your school configuration</p>
         </div>
-        {activeTab !== "classes" && (
+        {activeTab !== "classes" && activeTab !== "terms" && (
           <Button onClick={handleSave} disabled={saving}>
             <Save className="w-4 h-4 mr-2" />
             {saving ? "Saving..." : "Save Changes"}
@@ -185,6 +186,7 @@ export default function SettingsPage() {
         <TabsList>
           <TabsTrigger value="general"><School className="w-4 h-4 mr-2" />General</TabsTrigger>
           <TabsTrigger value="classes"><GraduationCap className="w-4 h-4 mr-2" />Classes</TabsTrigger>
+          <TabsTrigger value="terms"><CalendarDays className="w-4 h-4 mr-2" />Terms</TabsTrigger>
           <TabsTrigger value="fees"><CreditCard className="w-4 h-4 mr-2" />Fee Settings</TabsTrigger>
           <TabsTrigger value="academics"><BookOpen className="w-4 h-4 mr-2" />Academics</TabsTrigger>
           <TabsTrigger value="messaging"><MessageSquare className="w-4 h-4 mr-2" />Messaging</TabsTrigger>
@@ -313,6 +315,10 @@ export default function SettingsPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="terms" className="space-y-4 mt-4">
+          {activeTab === "terms" && <TermsTab />}
         </TabsContent>
 
         <TabsContent value="fees" className="space-y-4 mt-4">

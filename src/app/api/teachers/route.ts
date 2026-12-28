@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { requireStaff, isSchoolAdmin, resolveRole } from "@/lib/auth-guard";
+import { randomInt } from "crypto";
 import { checkTeacherLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
@@ -8,16 +9,17 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
-  const { schoolId } = auth;
+  const { schoolId, role: requesterRole } = auth;
 
   try {
     const supabase = await createSupabaseServerClient();
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status");
 
+    // No school embed: it would hand teachers the school's settings/secrets.
     let query = supabase
       .from("teachers")
-      .select("*, school:schools(*), classes(*), teacher_subject_assignments(*, subject:subjects(*))")
+      .select("*, classes(*), teacher_subject_assignments(*, subject:subjects(*))")
       .eq("school_id", schoolId)
       .order("created_at", { ascending: false });
 
@@ -25,7 +27,19 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Failed to fetch teachers" }, { status: 400 });
-    return NextResponse.json({ data });
+    if (!isSchoolAdmin(requesterRole)) return NextResponse.json({ data });
+
+    // Admins also see each person's role (it lives on their login account).
+    const db = getServiceClient();
+    const rows = (data ?? []) as Array<Record<string, unknown> & { user_id: string | null }>;
+    const withRoles = await Promise.all(
+      rows.map(async (t) => {
+        if (!t.user_id) return { ...t, role: "teacher", has_login: false };
+        const { data: u } = await db.auth.admin.getUserById(t.user_id);
+        return { ...t, role: (u?.user && resolveRole(u.user)) || "teacher", has_login: !!u?.user };
+      })
+    );
+    return NextResponse.json({ data: withRoles });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -36,7 +50,7 @@ function generateTempPassword(): string {
   const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
   let out = "";
   for (let i = 0; i < 9; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
+    out += chars[randomInt(chars.length)];
   }
   return out + "!";
 }
@@ -119,7 +133,7 @@ export async function POST(request: NextRequest) {
         user_id: userId,
         status: "active",
       }])
-      .select("*, school:schools(*)")
+      .select("*")
       .single();
 
     if (error) {
