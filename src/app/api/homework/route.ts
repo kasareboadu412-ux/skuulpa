@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { asFiles, withLinksMany } from "@/lib/homework-files";
 import { requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -36,7 +37,19 @@ export async function GET(request: NextRequest) {
 
     const { data, error, count } = await query.range(offset, offset + limit - 1);
     if (error) return NextResponse.json({ error: "Failed to fetch homework" }, { status: 400 });
-    return NextResponse.json({ data, pagination: { page, limit, total: count ?? 0 } });
+
+    // Download links for the teacher's files, and how many pupils have handed in
+    // (hand-ins are read on the server only).
+    const db = getServiceClient();
+    const rows = (data ?? []) as Array<Record<string, unknown> & { id: string; attachments: unknown }>;
+    const links = await withLinksMany(db, rows.map((h) => asFiles(h.attachments)));
+    const handedIn = new Map<string, number>();
+    if (rows.length) {
+      const { data: subs } = await db.from("homework_submissions").select("homework_id").in("homework_id", rows.map((h) => h.id));
+      for (const s of (subs ?? []) as Array<{ homework_id: string }>) handedIn.set(s.homework_id, (handedIn.get(s.homework_id) ?? 0) + 1);
+    }
+    const withFiles = rows.map((h, i) => ({ ...h, attachments: links[i], homework_submissions: [{ count: handedIn.get(h.id) ?? 0 }] }));
+    return NextResponse.json({ data: withFiles, pagination: { page, limit, total: count ?? 0 } });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -70,8 +83,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Title is required" }, { status: 400 });
     }
 
+    if (body.max_score !== undefined && body.max_score !== null && body.max_score !== "") {
+      const m = Number(body.max_score);
+      if (!Number.isFinite(m) || m <= 0 || m > 1000) return NextResponse.json({ error: "Marked out of must be a number above 0" }, { status: 400 });
+      body.max_score = m;
+    } else {
+      delete body.max_score;
+    }
+
     const row = {
-      ...pick(body, ["title", "description", "subject_id", "due_date", "attachments"]),
+      ...pick(body, ["title", "description", "subject_id", "due_date", "max_score"]),
       class_id,
       teacher_id: await myTeacherId(auth.userId, schoolId),
     };

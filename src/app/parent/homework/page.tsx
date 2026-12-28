@@ -9,7 +9,6 @@ import {
   EyeOff,
   Calendar,
   Clock,
-  FileText,
   Filter,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +23,8 @@ import {
 } from "@/components/ui/select";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { HandIn, type Submission } from "./hand-in";
+import { formatBytes, type HomeworkFileLink } from "@/lib/homework-files-shared";
 
 interface Subject {
   id: string;
@@ -35,7 +36,9 @@ interface HomeworkItem {
   id: string;
   title: string;
   description: string | null;
-  attachments: { name?: string; url?: string }[] | string[];
+  attachments: HomeworkFileLink[];
+  submission: Submission | null;
+  max_score: number | null;
   due_date: string | null;
   created_at: string;
   viewed: boolean;
@@ -96,7 +99,7 @@ export default function HomeworkPage() {
     fetchHomework();
   }, [selectedStudentId, subjectFilter]);
 
-  async function markAsSeen(homeworkId: string) {
+  async function markAsSeen(homeworkId: string, quiet = false) {
     try {
       const res = await fetch("/api/parent/homework/view", {
         method: "POST",
@@ -107,7 +110,7 @@ export default function HomeworkPage() {
       setHomework((prev) =>
         prev.map((h) => (h.id === homeworkId ? { ...h, viewed: true } : h))
       );
-      toast.success("Marked as seen");
+      if (!quiet) toast.success("Marked as seen");
     } catch {
       toast.error("Failed to update");
     }
@@ -130,12 +133,6 @@ export default function HomeworkPage() {
     if (days <= 3) return <Badge variant="warning">{days} days left</Badge>;
     return <Badge variant="secondary">{days} days left</Badge>;
   }
-
-  const isAttachmentsArray = (
-    attachments: unknown
-  ): attachments is { name?: string; url?: string }[] => {
-    return Array.isArray(attachments) && attachments.length > 0 && typeof attachments[0] === "object";
-  };
 
   if (loading && homework.length === 0) {
     return (
@@ -251,41 +248,36 @@ export default function HomeworkPage() {
                     <p className="text-sm text-gray-700">{hw.description}</p>
                   )}
 
-                  {/* Attachments */}
-                  {hw.attachments && hw.attachments.length > 0 && (
+                  {/* Files from the teacher */}
+                  {hw.attachments.length > 0 && (
                     <div className="flex flex-wrap gap-2">
-                      {(isAttachmentsArray(hw.attachments)
-                        ? hw.attachments
-                        : []
-                      ).map((att, i) => (
-                        <Button
-                          key={i}
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs gap-1"
-                          onClick={() =>
-                            att.url && window.open(att.url, "_blank")
-                          }
+                      {hw.attachments.map((att) => (
+                        <a
+                          key={att.path}
+                          href={att.url ?? "#"}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => { if (!hw.viewed) void markAsSeen(hw.id, true); }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border bg-white px-2 text-xs font-medium hover:bg-gray-50"
                         >
-                          <FileText className="h-3 w-3" />
-                          {att.name || `Attachment ${i + 1}`}
-                        </Button>
+                          <Download className="h-3 w-3" />
+                          <span className="max-w-[160px] truncate">{att.name}</span>
+                          <span className="text-muted-foreground">{formatBytes(att.size)}</span>
+                        </a>
                       ))}
-                      {typeof hw.attachments[0] === "string" &&
-                        (hw.attachments as string[]).map((url, i) => (
-                          <Button
-                            key={i}
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => window.open(url, "_blank")}
-                          >
-                            <Download className="h-3 w-3" />
-                            File {i + 1}
-                          </Button>
-                        ))}
                     </div>
                   )}
+
+                  {/* The child's hand-in */}
+                  <HandIn
+                    homeworkId={hw.id}
+                    studentId={selectedStudentId}
+                    maxScore={Number(hw.max_score ?? 10)}
+                    submission={hw.submission}
+                    onSaved={(sub) =>
+                      setHomework((prev) => prev.map((h) => (h.id === hw.id ? { ...h, submission: sub, viewed: true } : h)))
+                    }
+                  />
 
                   {/* Footer */}
                   <div className="flex items-center justify-between text-xs text-muted-foreground border-t pt-2">
