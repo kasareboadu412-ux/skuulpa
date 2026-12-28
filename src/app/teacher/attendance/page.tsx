@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { announceClockChange, onClockChange } from "@/lib/gps-clock";
 
 // ── GPS Clock-in Widget ──────────────────────────────────────────
 
@@ -26,6 +27,9 @@ function GpsClockWidget() {
     clock_out_time: string | null;
     is_late: boolean;
   } | null>(null);
+
+  // Clocked in/out from the top bar: show it here too.
+  useEffect(() => onClockChange((t) => setTodayRecord({ clock_in_time: t.clock_in_time, clock_out_time: t.clock_out_time, is_late: !!t.is_late })), []);
 
   // Load today's record on mount.
   useEffect(() => {
@@ -73,11 +77,13 @@ function GpsClockWidget() {
             : `Clocked out at ${data.time}`;
           setMessage(msg);
           toast.success(msg);
-          setTodayRecord({
+          const today = {
             clock_in_time: data.data?.clock_in_time ?? null,
             clock_out_time: data.data?.clock_out_time ?? null,
             is_late: data.data?.is_late ?? false,
-          });
+          };
+          setTodayRecord(today);
+          announceClockChange(today);
         } catch {
           setState("error");
           setMessage("Network error. Please try again.");

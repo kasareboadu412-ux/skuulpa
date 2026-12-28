@@ -1,6 +1,6 @@
 "use client";
 
-import { clockWithGps } from "@/lib/gps-clock";
+import { clockWithGps, onClockChange } from "@/lib/gps-clock";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -54,6 +54,11 @@ export default function TeacherDashboard() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Clocked in/out from the top bar: refresh quietly.
+  useEffect(() => onClockChange((today) => {
+    setData((d) => (d ? { ...d, today_attendance: { ...(d.today_attendance ?? { is_late: false, late_minutes: null }), ...today } as typeof d.today_attendance } : d));
+  }), []);
 
   const clock = async (action: "in" | "out") => {
     setClocking(true);

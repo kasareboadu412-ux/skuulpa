@@ -12,6 +12,26 @@ export interface ClockResult {
   };
 }
 
+export interface TodayClock {
+  clock_in_time: string | null;
+  clock_out_time: string | null;
+  is_late?: boolean;
+}
+
+/** Fired on window whenever the teacher clocks in or out, so every clock display updates. */
+export const CLOCK_EVENT = "skuulr:clock-changed";
+
+export function announceClockChange(today: TodayClock): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<TodayClock>(CLOCK_EVENT, { detail: today }));
+}
+
+/** Run `fn` whenever the teacher clocks in or out anywhere in the portal. Returns an unsubscribe. */
+export function onClockChange(fn: (today: TodayClock) => void): () => void {
+  const handler = (e: Event) => fn((e as CustomEvent<TodayClock>).detail);
+  window.addEventListener(CLOCK_EVENT, handler);
+  return () => window.removeEventListener(CLOCK_EVENT, handler);
+}
+
 /**
  * Clock the signed-in teacher in or out. Always goes through
  * /api/teachers/clockin, which enforces the school's GPS fence.
@@ -35,6 +55,7 @@ export function clockWithGps(type: "in" | "out"): Promise<ClockResult> {
             resolve({ ok: false, error: json.error ?? `Failed to clock ${type}.` });
             return;
           }
+          if (json.data) announceClockChange(json.data);
           resolve({ ok: true, time: json.time, data: json.data });
         } catch {
           resolve({ ok: false, error: "Network error. Please try again." });
