@@ -43,6 +43,7 @@ interface DashboardData {
   homeworkPending: number;
   nextEvent: string | null;
   recentAbsences: { date: string; status: string }[];
+  announcements: { id: string; message: string; sent_at: string | null; audience: "school" | "class" | "child" }[];
 }
 
 export default function ParentDashboard() {
@@ -63,11 +64,13 @@ export default function ParentDashboard() {
           return;
         }
 
-        const [feeRes, attRes, hwRes] = await Promise.all([
+        const [feeRes, attRes, hwRes, annRes] = await Promise.all([
           fetch(`/api/parent/fees?studentId=${student.id}`),
           fetch(`/api/parent/attendance?studentId=${student.id}`),
           fetch(`/api/parent/homework?studentId=${student.id}`),
+          fetch(`/api/parent/announcements?studentId=${student.id}`),
         ]);
+        const annData = annRes.ok ? await annRes.json() : null;
 
         const feeData = feeRes.ok ? await feeRes.json() : null;
         const attData = attRes.ok ? await attRes.json() : null;
@@ -83,8 +86,10 @@ export default function ParentDashboard() {
           (h: { viewed: boolean }) => !h.viewed
         ).length;
 
+        // Only homework still to come (due today or later).
+        const today = new Date().toLocaleDateString("en-CA");
         const upcomingHomework = homework
-          .filter((h: { due_date: string | null }) => h.due_date)
+          .filter((h: { due_date: string | null }) => h.due_date && h.due_date.slice(0, 10) >= today)
           .sort(
             (a: { due_date: string }, b: { due_date: string }) =>
               new Date(a.due_date).getTime() - new Date(b.due_date).getTime()
@@ -92,6 +97,7 @@ export default function ParentDashboard() {
         const nextEvent = upcomingHomework[0]?.due_date || null;
 
         setData({
+          announcements: annData?.announcements ?? [],
           student,
           feeSummary: feeData?.summary || null,
           daysPresent: attData?.summary?.present || 0,
@@ -161,7 +167,7 @@ export default function ParentDashboard() {
       {/* Welcome */}
       <div>
         <h1 className="text-xl font-bold text-gray-900">
-          Welcome back, {student.first_name}!
+          Welcome back!
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
           {cls?.name || "Class not assigned"} &middot;{" "}
@@ -306,9 +312,21 @@ export default function ParentDashboard() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground">
-            No recent announcements
-          </p>
+          {data?.announcements?.length ? (
+            <ul className="space-y-3">
+              {data.announcements.map((a) => (
+                <li key={a.id} className="text-sm">
+                  <p className="whitespace-pre-line text-gray-800">{a.message}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {a.sent_at ? formatDate(a.sent_at) : ""}
+                    {a.audience === "class" ? " · To your child's class" : a.audience === "child" ? " · About your child" : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No recent announcements</p>
+          )}
         </CardContent>
       </Card>
 
