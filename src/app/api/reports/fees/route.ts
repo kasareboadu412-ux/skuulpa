@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
+import { fetchAll } from "@/lib/fetch-all";
 
 export const runtime = "nodejs";
 
@@ -34,17 +35,21 @@ export async function GET(request: NextRequest) {
       .eq("is_active", true);
 
     // Get all assignments scoped to this school in one query
-    let assignmentsQuery = supabase
-      .from("fee_assignments")
-      .select("id, amount_after_discount, fee_structure:fee_structures!inner(id, name, school_id, class_id), student:students!inner(id, first_name, last_name, school_id, class_id, class:classes(name))")
-      .eq("fee_structure.school_id", schoolId);
-
-    if (activeTermId) assignmentsQuery = assignmentsQuery.eq("term_id", activeTermId);
-    // Filter by the student's class (report rows are grouped by it); fee
-    // structures applied to a whole class often have no class_id of their own.
-    if (class_id) assignmentsQuery = assignmentsQuery.eq("student.class_id", class_id);
-
-    const { data: allAssignments } = await assignmentsQuery;
+    // (Paged: a school has more fee lines than one request returns.)
+    const { data: allAssignments } = await fetchAll<{
+      id: string; amount_after_discount: number | null; student_id: string;
+      fee_structure: unknown; student: unknown;
+    }>((from, to) => {
+      let assignmentsQuery = supabase
+        .from("fee_assignments")
+        .select("id, student_id, amount_after_discount, fee_structure:fee_structures!inner(id, name, school_id, class_id), student:students!inner(id, first_name, last_name, school_id, class_id, class:classes(name))")
+        .eq("fee_structure.school_id", schoolId);
+      if (activeTermId) assignmentsQuery = assignmentsQuery.eq("term_id", activeTermId);
+      // Filter by the student's class (report rows are grouped by it); fee
+      // structures applied to a whole class often have no class_id of their own.
+      if (class_id) assignmentsQuery = assignmentsQuery.eq("student.class_id", class_id);
+      return assignmentsQuery.order("id").range(from, to);
+    });
 
     if (!allAssignments || allAssignments.length === 0) {
       return NextResponse.json({
@@ -56,20 +61,63 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Fetch all payments for these assignments in a single query (no N+1)
-    const assignmentIds = allAssignments.map((a) => a.id);
-    const { data: allPayments } = await supabase
-      .from("fee_payments")
-      .select("fee_assignment_id, amount_paid, status")
-      .in("fee_assignment_id", assignmentIds);
-
-    // Index payments by assignment_id
-    const paymentsByAssignment = new Map<string, { confirmed: number; pending: number }>();
-    for (const p of allPayments ?? []) {
-      if (!paymentsByAssignment.has(p.fee_assignment_id)) {
-        paymentsByAssignment.set(p.fee_assignment_id, { confirmed: 0, pending: 0 });
+    // The school's payments, read page by page. A payment tied to a fee line
+    // counts for that line; one that isn't (MoMo imports, a payment against
+    // the child's whole bill) counts for the child's class, if it was made in
+    // this term.
+    let termFrom: string | null = null;
+    let termTo: string | null = null;
+    if (activeTermId) {
+      const { data: t } = await supabase.from("terms").select("start_date, academic_year_id").eq("id", activeTermId).maybeSingle();
+      if (t?.start_date) {
+        // A term owns the payments made from its start until the next term
+        // starts (holiday payments are usually arrears). The school's first
+        // term also owns anything paid before it opened.
+        const { data: earlier } = await supabase
+          .from("terms").select("id, academic_year:academic_years!inner(school_id)")
+          .eq("academic_year.school_id", schoolId).lt("start_date", t.start_date as string)
+          .limit(1).maybeSingle();
+        termFrom = earlier ? (t.start_date as string) : null;
+        const { data: next } = await supabase
+          .from("terms").select("start_date, academic_year:academic_years!inner(school_id)")
+          .eq("academic_year.school_id", schoolId).gt("start_date", t.start_date as string)
+          .order("start_date").limit(1).maybeSingle();
+        termTo = (next?.start_date as string | undefined) ?? null;
       }
-      const entry = paymentsByAssignment.get(p.fee_assignment_id)!;
+    }
+    const { data: allPayments } = await fetchAll<{ student_id: string; fee_assignment_id: string | null; amount_paid: number; status: string; payment_date: string | null }>(
+      (from, to) => supabase
+        .from("fee_payments")
+        .select("id, student_id, fee_assignment_id, amount_paid, status, payment_date, student:students!inner(school_id)")
+        .eq("student.school_id", schoolId)
+        .in("status", ["confirmed", "pending"])
+        .order("id").range(from, to)
+    );
+
+    const assignmentIds = new Set(allAssignments.map((a) => a.id));
+    const classOfStudent = new Map<string, string>();
+    for (const a of allAssignments) {
+      const st = a.student as { class?: { name?: string } | null } | null;
+      classOfStudent.set(a.student_id, st?.class?.name ?? "Unknown");
+    }
+    const paymentsByAssignment = new Map<string, { confirmed: number; pending: number }>();
+    const unlinkedByClass = new Map<string, { confirmed: number; pending: number }>();
+    for (const p of allPayments) {
+      let entry: { confirmed: number; pending: number } | undefined;
+      if (p.fee_assignment_id) {
+        if (!assignmentIds.has(p.fee_assignment_id)) continue;
+        if (!paymentsByAssignment.has(p.fee_assignment_id)) paymentsByAssignment.set(p.fee_assignment_id, { confirmed: 0, pending: 0 });
+        entry = paymentsByAssignment.get(p.fee_assignment_id);
+      } else {
+        const cls = classOfStudent.get(p.student_id);
+        if (!cls) continue; // not billed in this term / class
+        const day = (p.payment_date ?? "").slice(0, 10);
+        if (termFrom && day < termFrom) continue;
+        if (termTo && day >= termTo) continue;
+        if (!unlinkedByClass.has(cls)) unlinkedByClass.set(cls, { confirmed: 0, pending: 0 });
+        entry = unlinkedByClass.get(cls);
+      }
+      if (!entry) continue;
       if (p.status === "confirmed") entry.confirmed += Number(p.amount_paid);
       else if (p.status === "pending") entry.pending += Number(p.amount_paid);
     }
@@ -98,6 +146,13 @@ export async function GET(request: NextRequest) {
       if (!entry.fee_breakdown[feeName]) entry.fee_breakdown[feeName] = { charged: 0, collected: 0 };
       entry.fee_breakdown[feeName].charged += charged;
       entry.fee_breakdown[feeName].collected += pmts.confirmed;
+    }
+
+    for (const [cls, extra] of unlinkedByClass) {
+      const entry = classMap.get(cls);
+      if (!entry) continue;
+      entry.total_collected += extra.confirmed;
+      entry.pending += extra.pending;
     }
 
     const classReports = Array.from(classMap.values()).map((entry) => ({

@@ -850,6 +850,7 @@ export default function FeesPage() {
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [terms, setTerms] = useState<TermRow[]>([]);
   const [assignments, setAssignments] = useState<FeeAssignmentRow[]>([]);
+  const [paidByStudent, setPaidByStudent] = useState<Record<string, number> | null>(null);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
 
   const [showFeeModal, setShowFeeModal] = useState(false);
@@ -875,7 +876,7 @@ export default function FeesPage() {
       if (sRes.ok) setStructures(sData.data ?? []);
       if (cRes.ok) setClasses((cData.data ?? []).map((c: ClassRow) => ({ id: c.id, name: c.name })));
       if (tRes.ok) setTerms(tData.data ?? []);
-      if (aRes.ok) setAssignments(aData.data ?? []);
+      if (aRes.ok) { setAssignments(aData.data ?? []); setPaidByStudent(aData.paid_by_student ?? null); }
       if (pRes.ok) setPayments(pData.data ?? []);
     } catch {
       toast.error("Failed to load fees data");
@@ -925,13 +926,15 @@ export default function FeesPage() {
       }
     }
     for (const row of map.values()) {
+      // Count every confirmed payment for the child, not only those tied to one fee line.
+      if (paidByStudent) row.paid = paidByStudent[row.student_id] ?? 0;
       row.balance = Math.max(0, row.totalFee - row.paid);
       if (row.balance <= 0) row.status = "paid";
       else if (row.paid > 0) row.status = "partial";
       else row.status = "overdue";
     }
     return Array.from(map.values());
-  }, [assignments]);
+  }, [assignments, paidByStudent]);
 
   const filteredRows = studentRows.filter((r) => {
     const s = searchQuery.toLowerCase();
