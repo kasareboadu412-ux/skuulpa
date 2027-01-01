@@ -63,6 +63,8 @@ interface SubjectGrade {
   exam_score: number;
   exam_max: number;
   exam_pct: number | null;
+  /** Classmates have a mark for an exam this pupil has none for; it counts as 0. */
+  missed_exam: boolean;
   final_pct: number;
   grade: string;
   grade_point: number;
@@ -82,6 +84,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 function computeReport(
   assessments: AssessmentRow[],
   scores: Map<string, number>, // assessment_id -> score
+  held: Set<string>, // assessments somebody has a mark for
   caW: number
 ): StudentReport {
   const examW = 1 - caW;
@@ -102,12 +105,17 @@ function computeReport(
 
   for (const [subjectId, { name, items }] of bySubject) {
     let caScore = 0, caMax = 0, examScore = 0, examMax = 0;
-    let hasAnyScore = false;
+    let hasAnyScore = false, missedExam = false;
 
     for (const a of items) {
       const raw = scores.get(a.id);
       const max = Number(a.max_score) || 0;
-      if (raw === undefined || raw === null) continue; // unscored assessment skipped
+      if (raw === undefined || raw === null) {
+        // Skipping an exam the class has sat would leave classwork as the whole
+        // grade. Anything else unmarked is left out.
+        if (a.type === "exam" && held.has(a.id)) { missedExam = true; examMax += max; }
+        continue;
+      }
       hasAnyScore = true;
       const s = Number(raw);
       if (a.type === "exam") { examScore += s; examMax += max; }
@@ -130,7 +138,8 @@ function computeReport(
       subject_name: name,
       ca_score: round2(caScore), ca_max: caMax, ca_pct: caPct,
       exam_score: round2(examScore), exam_max: examMax, exam_pct: examPct,
-      final_pct: finalPct, grade, grade_point: gradePoint, remark,
+      missed_exam: missedExam,
+      final_pct: finalPct, grade, grade_point: gradePoint, remark: missedExam ? "Missed exam" : remark,
     });
 
     totalScore += caScore + examScore;
@@ -217,10 +226,12 @@ export async function POST(request: NextRequest) {
       if (m && sc.score !== null) m.set(sc.assessment_id, Number(sc.score));
     }
 
+    const held = new Set(allScores.filter((sc) => sc.score !== null).map((sc) => sc.assessment_id));
+
     // Compute everyone's report (needed for ranking).
     const reports = new Map<string, StudentReport>();
     for (const s of students) {
-      reports.set(s.id, computeReport(assessments as AssessmentRow[], scoresByStudent.get(s.id)!, caW));
+      reports.set(s.id, computeReport(assessments as AssessmentRow[], scoresByStudent.get(s.id)!, held, caW));
     }
 
     // Nobody is ranked, or given a report of 0%, on marks that don't exist. This

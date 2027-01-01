@@ -126,6 +126,9 @@ function smsTransactionId(msg: string): string {
   return clean(m?.[1]).replace(/\.$/, "");
 }
 
+/** Words in a message or a status column that mean the money did not arrive, or went back. */
+const NOT_PAID_RE = /\b(?:fail(?:ed|ure)?|revers(?:ed|al)|declined|cancell?ed|pending|reject(?:ed)?|refund(?:ed)?|expired|unsuccessful|incomplete|in progress|aborted)\b/i;
+
 /** Parse pasted MoMo "you have received" SMS (MTN, Telecel, AirtelTigo). */
 export function parseMomoSms(text: string): { rows: MomoRow[]; skipped: string[] } {
   const rows: MomoRow[] = [];
@@ -137,7 +140,9 @@ export function parseMomoSms(text: string): { rows: MomoRow[]; skipped: string[]
       continue;
     }
     const amount = smsAmount(msg);
-    if (!(amount > 0)) {
+    // A reversed or failed payment is no payment, whatever its reference says.
+    const reference = smsReference(msg);
+    if (NOT_PAID_RE.test(reference ? msg.replace(reference, "") : msg) || !(amount > 0)) {
       skipped.push(msg);
       continue;
     }
@@ -146,7 +151,7 @@ export function parseMomoSms(text: string): { rows: MomoRow[]; skipped: string[]
       row: rows.length + 1,
       amount,
       date: parseDate(msg.match(/\b(?:on|date)\s*[:\-]?\s*([0-9A-Za-z ,/\-.]{6,20}?\d{2,4})/i)?.[1] ?? msg),
-      reference: smsReference(msg),
+      reference,
       sender_name: name,
       sender_phone: phone,
       transaction_id: smsTransactionId(msg),
@@ -187,7 +192,7 @@ export function readCsv(text: string): string[][] {
   return out.map((r) => r.map((c) => c.trim()));
 }
 
-export type CsvField = "date" | "amount" | "credit" | "debit" | "reference" | "name" | "phone" | "transaction_id" | "type";
+export type CsvField = "date" | "amount" | "credit" | "debit" | "reference" | "name" | "phone" | "transaction_id" | "type" | "status";
 
 export type CsvColumns = Partial<Record<CsvField, number>>;
 
@@ -201,7 +206,8 @@ const HEADER_HINTS: Array<[CsvField, RegExp]> = [
   ["name", /^(from|sender|payer|from\s*name|sender\s*name|name|customer|customer\s*name|account\s*name|from\s*account\s*name)$/i],
   ["reference", /ref|narration|message|note|description|remark|purpose|details/i],
   ["date", /date|time/i],
-  ["type", /^(type|transaction\s*type|trans\s*type|direction|status)$/i],
+  ["type", /^(type|transaction\s*type|trans\s*type|direction)$/i],
+  ["status", /^((transaction|trans|payment)\s*)?(status|state)$/i],
 ];
 
 /** Find the header row and guess which column is which. */
@@ -233,9 +239,14 @@ export function parseMomoCsv(
 ): { rows: MomoRow[]; skipped: number } {
   const out: MomoRow[] = [];
   let skipped = 0;
+  // A reversal often repeats the ID of the payment it takes back: drop both.
+  const cell = (r: string[], f: CsvField) => (columns[f] !== undefined ? r[columns[f]!] ?? "" : "");
+  const notPaid = (r: string[]) => NOT_PAID_RE.test(`${cell(r, "type")} ${cell(r, "status")}`);
+  const takenBack = new Set(rows.slice(headerRow + 1).filter(notPaid).map((r) => clean(cell(r, "transaction_id"))).filter(Boolean));
   const networkHint = detectNetwork(rows.slice(0, headerRow + 1).flat().join(" "));
   for (const r of rows.slice(headerRow + 1)) {
-    const get = (f: CsvField) => (columns[f] !== undefined ? r[columns[f]!] ?? "" : "");
+    const get = (f: CsvField) => cell(r, f);
+    if (notPaid(r) || takenBack.has(clean(get("transaction_id")))) { skipped++; continue; }
     let amount = NaN;
     if (columns.credit !== undefined) amount = toAmount(get("credit"));
     if (!(amount > 0) && columns.amount !== undefined) {
@@ -243,7 +254,7 @@ export function parseMomoCsv(
       amount = toAmount(raw);
       if (/^\s*-|\(\s*[\d,.]+\s*\)|\bdr\b/i.test(raw)) amount = -Math.abs(amount);
     }
-    const type = get("type");
+    const type = `${get("type")} ${get("status")}`;
     const outgoing = /debit|sent|transfer\s*(out|to)|payment\s*sent|cash\s*out|withdraw|purchase|airtime|bill/i.test(type) && !/received|credit|deposit|cash\s*in|transfer\s*(in|from)/i.test(type);
     if (!(amount > 0) || outgoing || (columns.debit !== undefined && toAmount(get("debit")) > 0 && !(toAmount(get("credit")) > 0))) {
       skipped++;

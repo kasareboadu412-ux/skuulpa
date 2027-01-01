@@ -141,8 +141,9 @@ test("payroll: same month posts once even when run in parallel; no negative pay"
   await j.accountant.ok("PUT", "/api/payroll", { configs: [cfg()] });
   const runs = await Promise.all(Array.from({ length: 4 }, () => j.accountant.call("POST", "/api/payroll", { period: "November 2026", month: "2026-11" })));
   expect(runs.filter((r) => r.status === 201), JSON.stringify(runs.map((r) => r.status))).toHaveLength(1);
-  const rows = await sql<{ amount: string }>("select amount from expenses where school_id=$1 and category='salary'", [j.schoolId]);
-  expect(rows.map((r) => Number(r.amount))).toEqual([3945.25]);
+  const rows = await sql<{ amount: string }>("select amount from expenses where school_id=$1 and category='salary' order by amount desc", [j.schoolId]);
+  // Net pay, then PAYE 779.75 + staff SSNIT 275 + the school's own SSNIT 650: 5,650 in all.
+  expect(rows.map((r) => Number(r.amount))).toEqual([3945.25, 1704.75]);
   expect((await j.accountant.call("PUT", "/api/payroll", {})).status, "an empty save must not wipe profiles").toBe(400);
   await j.accountant.ok("PUT", "/api/payroll", { configs: [cfg({ basic_salary: 1000, custom_deductions: [{ name: "Loan", type: "fixed", value: 1500 }] })] });
   expect((await j.accountant.call("POST", "/api/payroll", { period: "December 2026", month: "2026-12" })).status).toBe(400);

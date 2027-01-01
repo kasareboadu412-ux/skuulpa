@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchAll } from "@/lib/fetch-all";
+import { phoneKey } from "@/lib/phone";
 import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 import { sendArkeselSMS } from "@/lib/arkesel";
@@ -46,7 +48,9 @@ export async function POST(request: NextRequest) {
     if (audience === "class" && class_id) query = query.eq("class_id", class_id);
     if (audience === "student" && student_id) query = query.eq("id", student_id);
 
-    const { data: students } = await query;
+    query = query.order("id");
+    const { data: students, error: listError } = await fetchAll((from, to) => query.range(from, to));
+    if (listError) return NextResponse.json({ error: "Failed to load the recipients" }, { status: 400 });
     if (!students || students.length === 0) {
       return NextResponse.json({ error: "No recipients found" }, { status: 404 });
     }
@@ -56,8 +60,8 @@ export async function POST(request: NextRequest) {
     for (const s of students) {
       const name = `${s.first_name} ${s.last_name}`;
       for (const phone of [s.parent_primary_phone, s.parent_secondary_phone]) {
-        if (phone && !seen.has(phone)) {
-          seen.add(phone);
+        if (phone && !seen.has(phoneKey(phone))) {
+          seen.add(phoneKey(phone));
           recipients.push({ phone, name });
         }
       }

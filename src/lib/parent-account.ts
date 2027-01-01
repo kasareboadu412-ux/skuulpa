@@ -1,6 +1,7 @@
 import { randomInt } from "crypto";
 import { getServiceClient } from "./supabase-server";
 import { resolveRole } from "./auth-guard";
+import { normalizeParentPhone, phoneFilter, phoneVariants } from "./phone";
 
 /**
  * Result of ensuring a parent login account exists.
@@ -19,25 +20,7 @@ export interface ParentProvisionResult {
   error?: string;
 }
 
-/**
- * Normalize a phone number to a digits-only-ish key used for the parent's
- * synthetic auth email. Keeps a leading "+" if present.
- */
-export function normalizeParentPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
-  return phone.trim().startsWith("+") ? `+${digits}` : digits;
-}
-
-/**
- * The ways one Ghana number may have been typed: 024…, 24…, +23324…, 23324….
- * Digits and "+" only, so they are safe inside a PostgREST filter.
- */
-export function phoneVariants(phone: string): string[] {
-  const typed = normalizeParentPhone(phone);
-  const digits = typed.replace("+", "");
-  const local = digits.startsWith("233") ? "0" + digits.slice(3) : digits.startsWith("0") ? digits : "0" + digits;
-  return Array.from(new Set([typed, local, "+233" + local.slice(1), "233" + local.slice(1)]));
-}
+export { normalizeParentPhone, phoneVariants };
 
 /** Whether a parent login was made for this phone number. */
 function isLoginFor(email: string | null | undefined, phone: string): boolean {
@@ -113,7 +96,7 @@ export async function ensureParentAccount(
       password: parentPinPassword(pin),
       email_confirm: true,
       user_metadata: { role: "parent", name, phone: normalized },
-      app_metadata: { role: "parent" },
+      app_metadata: { role: "parent", pin_temporary: true },
     });
   let { data, error } = await create();
 
@@ -138,4 +121,55 @@ export async function ensureParentAccount(
   }
 
   return { userId: data.user.id, pin, created: true };
+}
+
+/**
+ * Give the parent with this phone number (as a pupil's main contact) a new
+ * random PIN, creating their login if they never had one.
+ *
+ * With `schoolId`, it is refused when the login also opens another school's
+ * pupils: whoever holds the PIN can read their records.
+ */
+export async function resetParentPin(
+  phone: string,
+  name: string,
+  schoolId?: string
+): Promise<{ pin: string } | { error: string; status: number }> {
+  const db = getServiceClient();
+  const failed = { error: "Failed to reset PIN", status: 500 };
+
+  const refuse = async (filter: string) => {
+    if (!schoolId) return null;
+    const { data, error } = await db
+      .from("students").select("id").neq("school_id", schoolId).eq("status", "active").or(filter).limit(1);
+    if (error) return failed;
+    return data.length
+      ? { error: "This parent also has a child at another school, so only Skuulr support can reset their PIN.", status: 409 }
+      : null;
+  };
+
+  const byPhone = await refuse(phoneFilter(phone));
+  if (byPhone) return byPhone;
+
+  const account = await ensureParentAccount(phone, name);
+  if (!account.userId) return failed;
+
+  let pin = account.pin;
+  if (!pin) {
+    const byLogin = await refuse(`parent_user_id.eq.${account.userId}`);
+    if (byLogin) return byLogin;
+    pin = generateParentPin();
+    const { error } = await db.auth.admin.updateUserById(account.userId, {
+      password: parentPinPassword(pin),
+      app_metadata: { role: "parent", pin_temporary: true },
+    });
+    if (error) return failed;
+  }
+
+  // Sign-in finds the login through the family's pupils, so point all of them
+  // at it: some may have no login yet, or another parent's.
+  let link = db.from("students").update({ parent_user_id: account.userId }).in("parent_primary_phone", phoneVariants(phone));
+  if (schoolId) link = link.eq("school_id", schoolId);
+  const { error: linkError } = await link;
+  return linkError ? failed : { pin };
 }

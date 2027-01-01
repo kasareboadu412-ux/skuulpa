@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireSchoolAdmin, requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
 import { checkStudentLimit } from "@/lib/plan-limits";
 
@@ -8,7 +9,7 @@ const CREATE_FIELDS = [
   "parent_secondary_phone", "parent_email", "enrollment_date", "medical_info",
   "profile_photo_url",
 ] as const;
-import { ensureParentAccount } from "@/lib/parent-account";
+import { ensureParentAccount, normalizeParentPhone } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
 import { generateAdmissionNumber } from "@/lib/admission";
 
@@ -40,7 +41,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { data, error } = await query.order("created_at", { ascending: false });
+    query = query.order("created_at", { ascending: false }).order("id");
+    const { data, error } = await fetchAll((from, to) => query.range(from, to));
     if (error) return NextResponse.json({ error: "Failed to fetch students" }, { status: 400 });
     return NextResponse.json({ data });
   } catch {
@@ -63,7 +65,7 @@ export async function POST(request: NextRequest) {
       if (raw[k] !== undefined && raw[k] !== "") body[k] = raw[k];
     }
     for (const k of ["parent_primary_phone", "parent_secondary_phone"] as const) {
-      if (typeof body[k] === "string") body[k] = (body[k] as string).replace(/\s+/g, "");
+      if (typeof body[k] === "string") body[k] = normalizeParentPhone(body[k] as string);
     }
     body.admission_number = raw.admission_number;
 
@@ -87,6 +89,9 @@ export async function POST(request: NextRequest) {
       .select("*, class:classes(*)")
       .single();
 
+    if (error?.code === "23505") {
+      return NextResponse.json({ error: `Admission number ${admissionNumber} is already used at your school` }, { status: 409 });
+    }
     if (error) {
       console.error("Students POST error:", error);
       return NextResponse.json({ error: error.message || "Failed to create student", code: error.code }, { status: 400 });

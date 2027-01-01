@@ -16,8 +16,8 @@ export async function POST() {
   try {
     const supabase = await createSupabaseServerClient();
 
-    // Sign out from Supabase Auth — this clears the session cookie
-    const { error } = await supabase.auth.signOut();
+    // End this device's session only; the person may be signed in elsewhere too.
+    const { error } = await supabase.auth.signOut({ scope: "local" });
 
     if (error) {
       console.error("Logout error:", error);

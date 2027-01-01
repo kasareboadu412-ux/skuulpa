@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireFinanceModule } from "@/lib/auth-guard";
 import { parseAmount } from "@/lib/money";
 
@@ -22,21 +23,27 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get("limit") ?? "50");
     const offset = (page - 1) * limit;
 
-    let query = supabase
-      .from("expenses")
-      .select("*", { count: "exact" })
-      .eq("school_id", schoolId)
-      .order("date", { ascending: false });
+    const matching = (columns: string) => {
+      let query = supabase
+        .from("expenses")
+        .select(columns, { count: "exact" })
+        .eq("school_id", schoolId)
+        .order("date", { ascending: false })
+        .order("id");
+      if (category) query = query.eq("category", category);
+      if (date_from) query = query.gte("date", date_from);
+      if (date_to) query = query.lte("date", date_to);
+      return query;
+    };
 
-    if (category) query = query.eq("category", category);
-    if (date_from) query = query.gte("date", date_from);
-    if (date_to) query = query.lte("date", date_to);
-
-    const { data, error, count } = await query.range(offset, offset + limit - 1);
-    if (error) return NextResponse.json({ error: "Failed to fetch expenses" }, { status: 400 });
+    const { data, error, count } = await matching("*").range(offset, offset + limit - 1);
+    // The totals cover every matching expense, not just this page.
+    const { data: amounts, error: amountsError } = await fetchAll((from, to) => matching("id, category, amount").range(from, to));
+    if (error || amountsError) return NextResponse.json({ error: "Failed to fetch expenses" }, { status: 400 });
+    const all = amounts as unknown as Array<{ category: string | null; amount: number }>;
 
     const categoryMap = new Map<string, { category: string; count: number; total: number }>();
-    for (const expense of data ?? []) {
+    for (const expense of all) {
       const cat = expense.category ?? "other";
       if (!categoryMap.has(cat)) categoryMap.set(cat, { category: cat, count: 0, total: 0 });
       const entry = categoryMap.get(cat)!;
@@ -44,7 +51,7 @@ export async function GET(request: NextRequest) {
       entry.total += Number(expense.amount);
     }
 
-    const totalExpenses = data?.reduce((sum: number, e: { amount: number }) => sum + Number(e.amount), 0) ?? 0;
+    const totalExpenses = all.reduce((sum, e) => sum + Number(e.amount), 0);
 
     return NextResponse.json({
       data,

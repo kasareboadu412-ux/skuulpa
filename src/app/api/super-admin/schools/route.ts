@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireSuperAdmin } from "@/lib/auth-guard";
+import { isStaffLoginOf, requireSuperAdmin } from "@/lib/auth-guard";
+import { fetchAll } from "@/lib/fetch-all";
+import { planEnd } from "@/lib/subscription";
 
 export const runtime = "nodejs";
 
@@ -40,10 +42,9 @@ export async function GET(request: NextRequest) {
     const studentCounts: Record<string, number> = {};
 
     if (schoolIds.length > 0) {
-      const { data: counts } = await supabase.from("students").select("school_id").in("school_id", schoolIds);
-      counts?.forEach((s: { school_id: string }) => {
-        studentCounts[s.school_id] = (studentCounts[s.school_id] || 0) + 1;
-      });
+      const { data: counts } = await fetchAll<{ school_id: string }>((from, to) =>
+        supabase.from("students").select("school_id").in("school_id", schoolIds).order("id").range(from, to));
+      for (const s of counts) studentCounts[s.school_id] = (studentCounts[s.school_id] || 0) + 1;
     }
 
     const enriched = (data || []).map((school: Record<string, unknown>) => ({
@@ -87,7 +88,7 @@ export async function PATCH(request: NextRequest) {
     if (plan_id || extend_trial_days) {
       const { data: subRow } = await supabase
         .from("school_subscriptions")
-        .select("id, trial_ends_at, plan_id")
+        .select("id, status, trial_ends_at, current_period_end, plan_id")
         .eq("school_id", id)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -99,6 +100,11 @@ export async function PATCH(request: NextRequest) {
         const { data: plan } = await supabase.from("subscription_plans").select("id").eq("id", plan_id).maybeSingle();
         if (!plan) return NextResponse.json({ error: "Plan not found" }, { status: 404 });
         subUpdate.plan_id = plan_id;
+        // Giving a plan to a school whose own has run out starts it again, with
+        // no end date until the school pays for one.
+        if (planEnd(subRow).expired) {
+          Object.assign(subUpdate, { status: "active", trial_ends_at: null, current_period_start: new Date().toISOString(), current_period_end: null });
+        }
         // Also mirror the plan code onto the school for quick reads.
         const { data: planCode } = await supabase.from("subscription_plans").select("code").eq("id", plan_id).maybeSingle();
         if (planCode) await supabase.from("schools").update({ subscription_plan: planCode.code }).eq("id", id);
@@ -141,37 +147,43 @@ export async function PATCH(request: NextRequest) {
 
 
 /**
- * DELETE /api/super-admin/schools  body: { id }
- * Hard-delete a school and all its data (cascades via FK).
- * Irreversible — requires super-admin.
+ * DELETE /api/super-admin/schools  body: { id, confirm_name? }
+ * Hard-delete a school, all its data and its staff logins. Irreversible, so a
+ * school with payments on record also needs its name typed in.
  */
 export async function DELETE(request: NextRequest) {
   const auth = await requireSuperAdmin();
   if (auth instanceof NextResponse) return auth;
 
   try {
-    const { id } = await request.json();
+    const { id, confirm_name } = await request.json();
     if (!id) return NextResponse.json({ error: "School ID is required" }, { status: 400 });
 
     const supabase = getServiceClient();
+    const { data: school } = await supabase.from("schools").select("name").eq("id", id).maybeSingle();
+    if (!school) return NextResponse.json({ error: "School not found" }, { status: 404 });
 
-    // Delete the auth user for the proprietor so they can't re-login.
-    const { data: proprietorTeacher } = await supabase
-      .from("teachers")
-      .select("user_id")
-      .eq("school_id", id)
-      .not("user_id", "is", null)
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
+    const { count, error: countError } = await supabase
+      .from("fee_payments").select("id, student:students!inner(school_id)", { count: "exact", head: true }).eq("student.school_id", id);
+    if (countError) return NextResponse.json({ error: "Failed to check the school's payments" }, { status: 400 });
+    if (count && String(confirm_name ?? "").trim() !== String(school.name).trim()) {
+      return NextResponse.json(
+        { error: `This school has ${count} payment${count === 1 ? "" : "s"} on record. Type its name to delete them too, or suspend it instead.`, code: "confirm_name" },
+        { status: 409 }
+      );
+    }
 
-    // Delete school (FK cascades handle all child data).
-    const { error } = await supabase.from("schools").delete().eq("id", id);
+    const { data: staff } = await supabase.from("teachers").select("user_id").eq("school_id", id).not("user_id", "is", null);
+
+    const { error } = await supabase.rpc("delete_school", { p_school: id });
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-    // Best-effort: delete the proprietor's auth account.
-    if (proprietorTeacher?.user_id) {
-      try { await supabase.auth.admin.deleteUser(proprietorTeacher.user_id); } catch {}
+    // Best effort: a login left behind opens nothing without its staff record.
+    for (const row of (staff ?? []) as Array<{ user_id: string }>) {
+      try {
+        const { data: login } = await supabase.auth.admin.getUserById(row.user_id);
+        if (login?.user && isStaffLoginOf(login.user, id)) await supabase.auth.admin.deleteUser(row.user_id);
+      } catch { /* ignore */ }
     }
 
     return NextResponse.json({ data: { id, deleted: true } });

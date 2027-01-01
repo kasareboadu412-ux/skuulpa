@@ -158,7 +158,7 @@ test.describe("role checks on the API", () => {
     const x = await api();
     await x.ok("POST", "/api/super-admin/bootstrap", { secret: "qa-bootstrap", email: "qa-bot-super@example.invalid", password: PASSWORD, name: "Qa Super" });
     const s = await staffLogin("qa-bot-super@example.invalid");
-    const list = await s.ok("GET", "/api/super-admin/schools");
+    const list = await s.ok("GET", `/api/super-admin/schools?search=${encodeURIComponent(a.name)}`);
     expect(JSON.stringify(list)).toContain(a.name);
     expect((await a.owner.call("GET", "/api/super-admin/schools")).status).toBe(403);
   });

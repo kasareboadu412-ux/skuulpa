@@ -69,12 +69,9 @@ export async function setCurrentTerm(schoolId: string, termId: string): Promise<
   if (!term) throw new Error("Term not found");
 
   const previousTermId = await findCurrentTermId(db, schoolId);
-  const yearIds = await schoolYearIds(db, schoolId);
-
-  await db.from("terms").update({ is_current: false }).in("academic_year_id", yearIds).neq("id", termId);
-  await db.from("terms").update({ is_current: true }).eq("id", termId);
-  await db.from("academic_years").update({ is_current: false }).eq("school_id", schoolId).neq("id", term.academic_year_id);
-  await db.from("academic_years").update({ is_current: true }).eq("id", term.academic_year_id);
+  // One transaction: the school is never left without a current term.
+  const { error } = await db.rpc("set_current_term", { p_school: schoolId, p_term: termId });
+  if (error) throw new Error(error.message);
 
   return { previousTermId: previousTermId && previousTermId !== termId ? previousTermId : null };
 }

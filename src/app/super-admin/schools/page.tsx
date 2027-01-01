@@ -54,9 +54,11 @@ import {
   Shield,
   Trash2,
   ArrowUpCircle,
+  KeyRound,
 } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { OwnerPasswordDialog, ParentPinDialog } from "./account-recovery";
 
 // ─── Types ───
 
@@ -256,8 +258,8 @@ function EditStatusDialog({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5" />
                 <p className="text-xs text-amber-700">
-                  Suspending this school will prevent all users from accessing
-                  their dashboard until reactivated.
+                  Nobody from this school, parents included, can sign in until
+                  you make it active again. Paying does not lift this.
                 </p>
               </div>
             </div>
@@ -383,6 +385,11 @@ export default function SuperAdminSchools() {
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<School | null>(null);
   const [deleting, setDeleting] = useState(false);
+  /** Set once the server asks for the name: the school has payments on record. */
+  const [deleteWarning, setDeleteWarning] = useState("");
+  const [confirmName, setConfirmName] = useState("");
+  const [ownerTarget, setOwnerTarget] = useState<School | null>(null);
+  const [showParentPin, setShowParentPin] = useState(false);
 
   // Debounce search
   useEffect(() => {
@@ -430,6 +437,12 @@ export default function SuperAdminSchools() {
     setEditDialogOpen(true);
   };
 
+  const askDelete = (school: School | null) => {
+    setDeleteTarget(school);
+    setDeleteWarning("");
+    setConfirmName("");
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -437,15 +450,16 @@ export default function SuperAdminSchools() {
       const res = await fetch("/api/super-admin/schools", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: deleteTarget.id }),
+        body: JSON.stringify({ id: deleteTarget.id, confirm_name: confirmName || undefined }),
       });
       if (!res.ok) {
         const err = await res.json();
-        toast.error(err.error || "Failed to delete school");
+        if (err.code === "confirm_name") setDeleteWarning(err.error);
+        else toast.error(err.error || "Failed to delete school");
         return;
       }
       toast.success(`${deleteTarget.name} has been permanently deleted`);
-      setDeleteTarget(null);
+      askDelete(null);
       void loadSchools();
     } catch {
       toast.error("Network error");
@@ -482,11 +496,17 @@ export default function SuperAdminSchools() {
   return (
     <div className="space-y-6">
       {/* Page header */}
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Schools</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Manage all schools on the platform
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Schools</h1>
+          <p className="text-sm text-gray-500 mt-1">
+            Manage all schools on the platform
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => setShowParentPin(true)}>
+          <KeyRound className="h-4 w-4 mr-1" />
+          Reset a parent&rsquo;s PIN
+        </Button>
       </div>
 
       {/* Filters */}
@@ -709,10 +729,18 @@ export default function SuperAdminSchools() {
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                onClick={(e) => { e.stopPropagation(); setOwnerTarget(school); }}
+                                title="Reset owner password"
+                              >
+                                <KeyRound className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
                                 className="text-red-500 hover:text-red-700 hover:bg-red-50"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setDeleteTarget(school);
+                                  askDelete(school);
                                 }}
                                 title="Delete school permanently"
                               >
@@ -903,8 +931,11 @@ export default function SuperAdminSchools() {
         onSaved={loadSchools}
       />
 
+      {ownerTarget && <OwnerPasswordDialog school={ownerTarget} onClose={() => setOwnerTarget(null)} />}
+      {showParentPin && <ParentPinDialog onClose={() => setShowParentPin(false)} />}
+
       {/* Delete confirmation */}
-      <Dialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <Dialog open={!!deleteTarget} onOpenChange={(o) => !o && askDelete(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="text-red-600 flex items-center gap-2">
@@ -920,14 +951,20 @@ export default function SuperAdminSchools() {
             <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
             <span>All school data and staff login accounts will be wiped. The proprietor will lose access immediately.</span>
           </div>
+          {deleteWarning && (
+            <label className="block space-y-1.5 text-sm" role="alert">
+              <span>{deleteWarning}</span>
+              <Input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder={deleteTarget?.name} aria-label="School name" />
+            </label>
+          )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+            <Button variant="outline" onClick={() => askDelete(null)} disabled={deleting}>
               Cancel
             </Button>
             <Button
               className="bg-red-600 hover:bg-red-700 text-white"
               onClick={handleDelete}
-              disabled={deleting}
+              disabled={deleting || (!!deleteWarning && confirmName.trim() !== deleteTarget?.name.trim())}
             >
               {deleting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Deleting…</> : "Yes, Delete Permanently"}
             </Button>

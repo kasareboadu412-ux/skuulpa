@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { isSchoolAdmin, requireStaff } from "@/lib/auth-guard";
 import { canWorkWithClass } from "@/lib/school-refs";
 
@@ -37,7 +38,8 @@ export async function GET(request: NextRequest) {
       .from("attendance_records")
       .select("*, student:students!inner(id, first_name, last_name, school_id, class:classes(*)), class:classes(*)", { count: "exact" })
       .eq("student.school_id", schoolId)
-      .order("date", { ascending: false });
+      .order("date", { ascending: false })
+      .order("id");
 
     if (date) query = query.eq("date", date);
     if (date_from) query = query.gte("date", date_from);
@@ -45,6 +47,13 @@ export async function GET(request: NextRequest) {
     if (class_id) query = query.eq("class_id", class_id);
     if (student_id) query = query.eq("student_id", student_id);
     if (status) query = query.eq("status", status);
+
+    // A day's whole register, however many pupils.
+    if (date && searchParams.get("all") === "1") {
+      const { data, error } = await fetchAll((from, to) => query.range(from, to));
+      if (error) return NextResponse.json({ error: "Failed to fetch attendance" }, { status: 400 });
+      return NextResponse.json({ data, pagination: { page: 1, limit: data.length, total: data.length } });
+    }
 
     const { data, error, count } = await query.range(offset, offset + limit - 1);
     if (error) return NextResponse.json({ error: "Failed to fetch attendance" }, { status: 400 });

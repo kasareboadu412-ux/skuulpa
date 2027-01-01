@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import {
   assignServiceFee,
@@ -25,11 +26,12 @@ export async function GET(request: NextRequest) {
       .from("feeding_subscriptions")
       .select("*, student:students!inner(id, first_name, last_name, school_id), feeding_plan:feeding_plans(*)")
       .eq("student.school_id", schoolId)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .order("id");
 
     if (student_id) query = query.eq("student_id", student_id);
 
-    const { data, error } = await query;
+    const { data, error } = await fetchAll((from, to) => query.range(from, to));
     if (error) return NextResponse.json({ error: "Failed to fetch feeding subscriptions" }, { status: 400 });
     return NextResponse.json({ data });
   } catch {
@@ -76,6 +78,21 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (!plan) return NextResponse.json({ error: "Feeding plan not found" }, { status: 404 });
+    if ([start_date, end_date].some((d) => d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) || (end_date && end_date < start_date)) {
+      return NextResponse.json({ error: "Check the start and end dates" }, { status: 400 });
+    }
+
+    // A child can have breakfast and lunch plans, but not the same plan twice:
+    // with different days each would be billed.
+    const already = `This child is already on ${plan.name} for these dates. Remove that first.`;
+    let overlapQuery = supabase
+      .from("feeding_subscriptions").select("id")
+      .eq("student_id", student_id).eq("feeding_plan_id", feeding_plan_id).eq("is_active", true)
+      .or(`end_date.is.null,end_date.gte.${start_date}`);
+    if (end_date) overlapQuery = overlapQuery.lte("start_date", end_date);
+    const { data: current, error: overlapError } = await overlapQuery.limit(1);
+    if (overlapError) return NextResponse.json({ error: "Failed to check the child's meals" }, { status: 400 });
+    if (current.length) return NextResponse.json({ error: already }, { status: 409 });
 
     const { data, error } = await supabase
       .from("feeding_subscriptions")
@@ -83,6 +100,7 @@ export async function POST(request: NextRequest) {
       .select("*, student:students(*), feeding_plan:feeding_plans(*)")
       .single();
 
+    if (error?.code === "23P01") return NextResponse.json({ error: already }, { status: 409 });
     if (error) return NextResponse.json({ error: "Failed to create feeding subscription" }, { status: 400 });
 
     // Term total = daily rate × days per week × weeks in term.

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireSchoolAdmin } from "@/lib/auth-guard";
+import { requireSchoolAdmin, verifyClassBelongsToSchool } from "@/lib/auth-guard";
 import { checkSchoolRefs } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
@@ -58,6 +58,8 @@ export async function DELETE(
     const { id } = await params;
     const supabase = getServiceClient();
 
+    if (!(await verifyClassBelongsToSchool(id, schoolId))) return NextResponse.json({ error: "Class not found" }, { status: 404 });
+
     const { count: studentCount } = await supabase
       .from("students")
       .select("id", { count: "exact", head: true })
@@ -69,6 +71,19 @@ export async function DELETE(
         { error: `Cannot delete: ${studentCount} student(s) still assigned to this class. Move them first.` },
         { status: 409 }
       );
+    }
+
+    // Marks, homework and registers hang off the class: deleting it would delete
+    // or orphan them, including those of pupils who have moved on.
+    for (const [table, what] of [["assessments", "marks"], ["homework", "homework"], ["schemes_of_work", "schemes of work"], ["attendance_records", "attendance"]]) {
+      const { count, error: checkError } = await supabase.from(table).select("id", { count: "exact", head: true }).eq("class_id", id);
+      if (checkError) return NextResponse.json({ error: "Failed to check the class's records" }, { status: 400 });
+      if (count) {
+        return NextResponse.json(
+          { error: `Cannot delete: this class has ${what} on record. Rename it instead if you no longer use it.` },
+          { status: 409 }
+        );
+      }
     }
 
     const { data: deleted, error } = await supabase

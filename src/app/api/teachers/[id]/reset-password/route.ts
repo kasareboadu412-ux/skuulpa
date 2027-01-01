@@ -1,16 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomInt } from "crypto";
 import { getServiceClient } from "@/lib/supabase-server";
 import { isStaffLoginOf, requireSchoolAdmin, resolveRole } from "@/lib/auth-guard";
+import { generateTempPassword } from "@/lib/temp-password";
 
 export const runtime = "nodejs";
-
-function generateTempPassword(): string {
-  const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-  let out = "";
-  for (let i = 0; i < 9; i++) out += chars[randomInt(chars.length)];
-  return out + "!";
-}
 
 /**
  * POST /api/teachers/[id]/reset-password

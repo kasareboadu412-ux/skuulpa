@@ -248,6 +248,18 @@ function PayslipCard({ ps, schoolName }: { ps: Payslip; schoolName: string }) {
 }
 
 // ── Main Page ────────────────────────────────────────────────────
+/** Every salary expense, page by page: a few years of payroll is over the 1,000 rows one request returns. */
+async function fetchSalaryExpenses(): Promise<Array<{ date: string; description: string }>> {
+  const rows: Array<{ date: string; description: string }> = [];
+  for (let page = 1; ; page++) {
+    const res = await fetch(`/api/expenses?category=salary&limit=500&page=${page}`);
+    if (!res.ok) return rows;
+    const batch = (await res.json()).data ?? [];
+    rows.push(...batch);
+    if (batch.length < 500) return rows;
+  }
+}
+
 export default function PayrollPage() {
   const [tab, setTab] = useState<"setup" | "run" | "history">("setup");
   const [configs, setConfigs] = useState<PayrollConfig[]>([]);
@@ -268,21 +280,18 @@ export default function PayrollPage() {
           fetch("/api/payroll"),
           fetch("/api/teachers?status=active"),
           fetch("/api/schools/me"),
-          fetch("/api/expenses?category=salary&limit=500"),
+          fetchSalaryExpenses(),
         ]);
-        const [cfgData, tData, sData, expData] = await Promise.all([cfgRes.json(), tRes.json(), sRes.json(), expRes.json()]);
+        const [cfgData, tData, sData] = await Promise.all([cfgRes.json(), tRes.json(), sRes.json()]);
         if (cfgRes.ok) {
           setConfigs(cfgData.data ?? []);
           if (cfgData.tax_rates) setRates(cfgData.tax_rates);
         }
         if (tRes.ok) setTeachers((tData.data ?? []).map((t: { id: string; first_name: string; last_name: string }) => ({ id: t.id, first_name: t.first_name, last_name: t.last_name })));
         if (sRes.ok) setSchoolName(sData.data?.name ?? "School");
-        if (expRes.ok) {
-          const runs = ((expData.data ?? []) as Array<{ date: string; description: string }>)
-            .map((e) => payslipFromExpense(e.description, e.date))
-            .filter((p): p is StoredPayslip => p !== null);
-          setHistory(runs);
-        }
+        setHistory(expRes
+          .map((e) => payslipFromExpense(e.description, e.date))
+          .filter((p): p is StoredPayslip => p !== null));
       } catch { toast.error("Failed to load payroll data"); }
       finally { setLoading(false); }
     })();
@@ -476,7 +485,7 @@ export default function PayrollPage() {
                 <Wallet className="h-5 w-5 mt-0.5 flex-shrink-0" />
                 <div>
                   <p className="font-semibold">Total employer cost: {formatCurrency(lastRun.total_employer_cost)}</p>
-                  <p className="text-xs mt-0.5">This includes the school's SSNIT employer contribution (13% of each staff's basic). Net pay totals have been posted to Accounting as salary expenses.</p>
+                  <p className="text-xs mt-0.5">This includes the school's SSNIT employer contribution (13% of each staff's basic). Accounting now shows each net pay, plus one line for the PAYE and SSNIT to pay over.</p>
                 </div>
               </div>
             </>

@@ -30,11 +30,12 @@ export async function GET(request: NextRequest) {
       supabase.from("classes").select("id", { count: "exact", head: true }).eq("school_id", schoolId),
       supabase.from("teachers").select("id", { count: "exact", head: true }).eq("school_id", schoolId).eq("status", "active"),
       supabase.from("students").select("id", { count: "exact", head: true }).eq("school_id", schoolId).eq("status", "active"),
-      supabase
+      fetchAll<{ status: string }>((from, to) => supabase
         .from("attendance_records")
-        .select("status, student:students!inner(school_id)", { count: "exact" })
+        .select("status, student:students!inner(school_id)")
         .eq("date", today)
-        .eq("student.school_id", schoolId),
+        .eq("student.school_id", schoolId)
+        .order("id").range(from, to)),
       supabase
         .from("daily_feeding_attendance")
         .select("id, student:students!inner(school_id)", { count: "exact", head: true })

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
 import { forbidUnlessAdmin, requireStaffModule } from "@/lib/auth-guard";
-import { ensureParentAccount } from "@/lib/parent-account";
+import { ensureParentAccount, phoneVariants } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
 import { generateAdmissionNumber } from "@/lib/admission";
 import { checkStudentLimit } from "@/lib/plan-limits";
@@ -151,7 +151,7 @@ export async function PATCH(request: NextRequest) {
         .from("students")
         .select("id")
         .eq("school_id", schoolId)
-        .eq("parent_primary_phone", application.parent_phone)
+        .in("parent_primary_phone", phoneVariants(application.parent_phone))
         .eq("first_name", application.child_first_name)
         .eq("last_name", application.child_last_name)
         .limit(1)

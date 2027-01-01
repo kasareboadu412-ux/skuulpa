@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
-import { ensureParentAccount } from "@/lib/parent-account";
+import { ensureParentAccount, normalizeParentPhone } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
 import { generateAdmissionNumber } from "@/lib/admission";
 import { getCurrentTermId } from "@/lib/service-fees";
@@ -127,7 +127,7 @@ export async function POST(request: NextRequest) {
       const r = rows[i];
       const first = (r.first_name ?? "").trim();
       const last = (r.last_name ?? "").trim();
-      const phone = (r.parent_primary_phone ?? "").toString().trim().replace(/\s+/g, "");
+      const phone = normalizeParentPhone((r.parent_primary_phone ?? "").toString());
       const name = `${first} ${last}`.trim();
 
       if (!first || !last || !phone) {
@@ -163,7 +163,7 @@ export async function POST(request: NextRequest) {
           class_id: classId,
           dob,
           parent_primary_phone: phone,
-          parent_secondary_phone: (r.parent_secondary_phone ?? "").toString().trim().replace(/\s+/g, "") || null,
+          parent_secondary_phone: normalizeParentPhone((r.parent_secondary_phone ?? "").toString()) || null,
           parent_email: (r.parent_email ?? "").toString().trim() || null,
           enrollment_date: new Date().toISOString().split("T")[0],
           status: "active",
@@ -172,7 +172,7 @@ export async function POST(request: NextRequest) {
         .single();
 
       if (insErr || !student) {
-        results.push({ row: i + 1, name, status: "failed", message: insErr?.message ?? "Insert failed" });
+        results.push({ row: i + 1, name, status: "failed", message: insErr?.code === "23505" ? `Admission number ${admissionNumber} is already used` : insErr?.message ?? "Insert failed" });
         continue;
       }
 

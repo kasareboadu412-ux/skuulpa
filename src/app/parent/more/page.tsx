@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { ChangePinCard } from "./change-pin";
 
 interface Student {
   id: string;
@@ -64,12 +65,14 @@ export default function MorePage() {
   const [behaviorLogs, setBehaviorLogs] = useState<BehaviorLog[]>([]);
   const [behaviorSummary, setBehaviorSummary] = useState<BehaviorSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pinTemporary, setPinTemporary] = useState(false);
 
   useEffect(() => {
     async function init() {
       try {
         const res = await fetch("/api/parent/students");
         const data = await res.json();
+        setPinTemporary(data.pin_temporary === true);
         if (data.students?.length > 0) {
           setStudents(data.students);
         }
@@ -352,6 +355,8 @@ export default function MorePage() {
           </CardContent>
         </Card>
       )}
+
+      <ChangePinCard temporary={pinTemporary} onChanged={() => setPinTemporary(false)} />
 
       {/* Support */}
       <Card>

@@ -3,8 +3,8 @@
  * list (fee lines, payments, scores …) gets cut off silently once a school
  * passes that. fetchAll asks for one page at a time until it has every row.
  *
- * `page(from, to)` must build a fresh query each call, with a stable order
- * (end it with .order("id")) so no row is skipped or repeated between pages.
+ * `page(from, to)` ends in .range(from, to) and needs a stable order (end it
+ * with .order("id")) so no row is skipped or repeated between pages.
  */
 type PageResult<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 

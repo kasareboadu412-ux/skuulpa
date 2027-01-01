@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -28,11 +29,14 @@ export async function GET(request: NextRequest) {
 
     const routeIds = routes.map((r) => r.id);
 
-    const { data: subscriptions } = await supabase
+    const { data: subscriptions, error: subsError } = await fetchAll<{ bus_route_id: string; fee_amount?: number }>((from, to) => supabase
       .from("bus_subscriptions")
       .select("*, student:students(id, first_name, last_name, class_id, class:classes(name))")
       .in("bus_route_id", routeIds)
-      .eq("is_active", true);
+      .eq("is_active", true)
+      .order("id")
+      .range(from, to));
+    if (subsError) return NextResponse.json({ error: "Failed to load the report" }, { status: 400 });
 
     const routeReports = routes.map((route) => {
       const routeSubs = (subscriptions ?? []).filter((s: { bus_route_id: string }) => s.bus_route_id === route.id);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
+import { planEnd } from "@/lib/subscription";
 
 export const runtime = "nodejs";
 
@@ -29,7 +30,6 @@ export async function GET() {
         .order("sort_order", { ascending: true }),
     ]);
 
-    const now = Date.now();
     const s = sub as {
       status?: string;
       trial_ends_at?: string | null;
@@ -37,14 +37,8 @@ export async function GET() {
       plan?: { id?: string; name?: string; code?: string } | null;
     } | null;
 
-    let daysLeft: number | null = null;
-    let expired = false;
-    const endRef = s?.status === "trial" ? s?.trial_ends_at : s?.current_period_end;
-    if (endRef) {
-      const ms = new Date(endRef).getTime() - now;
-      daysLeft = Math.ceil(ms / (1000 * 60 * 60 * 24));
-      expired = ms < 0;
-    }
+    const { endsAt, offAt, expired, lapsed } = planEnd(s);
+    const daysLeft = endsAt ? Math.ceil((endsAt.getTime() - Date.now()) / 86_400_000) : null;
 
     return NextResponse.json({
       data: {
@@ -52,6 +46,8 @@ export async function GET() {
         plans: plans ?? [],
         days_left: daysLeft,
         expired,
+        lapsed,
+        extras_off_at: expired ? offAt?.toISOString() ?? null : null,
         is_trial: s?.status === "trial",
         current_plan_id: s?.plan?.id ?? null,
         current_plan_code: s?.plan?.code ?? null,

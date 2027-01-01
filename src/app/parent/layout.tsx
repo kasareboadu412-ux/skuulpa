@@ -76,6 +76,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [school, setSchool] = useState<SchoolInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pinTemporary, setPinTemporary] = useState(false);
 
   useEffect(() => {
     async function fetchStudents() {
@@ -83,6 +84,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
         const res = await fetch("/api/parent/students");
         if (!res.ok) throw new Error("Failed to fetch");
         const data = await res.json();
+        setPinTemporary(data.pin_temporary === true);
         if (data.students && data.students.length > 0) {
           const list = data.students as Student[];
           // Keep the child the parent last picked, across reloads and new visits.
@@ -188,6 +190,11 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
 
       {/* Main Content */}
       <main className="flex-1 max-w-5xl mx-auto w-full px-4 pb-24 pt-4 md:ml-56">
+        {pinTemporary && pathname !== "/parent/more" && (
+          <Link href="/parent/more#change-pin" className="mb-4 block rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Your PIN was given to you by a school. <span className="font-medium underline">Choose your own PIN</span>
+          </Link>
+        )}
         {loading ? (
           <div className="flex items-center justify-center h-64">
             <div className="animate-spin h-8 w-8 border-4 border-blue-600 border-t-transparent rounded-full" />

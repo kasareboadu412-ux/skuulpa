@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, isSchoolAdmin, resolveRole } from "@/lib/auth-guard";
-import { randomInt } from "crypto";
+import { generateTempPassword } from "@/lib/temp-password";
 import { isReservedEmail } from "@/lib/reserved-emails";
 import { checkTeacherLimit } from "@/lib/plan-limits";
 
@@ -28,7 +28,16 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Failed to fetch teachers" }, { status: 400 });
-    if (!isSchoolAdmin(requesterRole)) return NextResponse.json({ data });
+    if (!isSchoolAdmin(requesterRole)) {
+      // Colleagues see who works here and what they teach, not how to reach them.
+      const people = (data ?? []) as Array<Record<string, unknown>>;
+      return NextResponse.json({
+        data: people.map((p) => ({
+          id: p.id, first_name: p.first_name, last_name: p.last_name, status: p.status,
+          classes: p.classes, teacher_subject_assignments: p.teacher_subject_assignments,
+        })),
+      });
+    }
 
     // Admins also see each person's role (it lives on their login account).
     const db = getServiceClient();
@@ -44,16 +53,6 @@ export async function GET(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
-}
-
-function generateTempPassword(): string {
-  // 10-char password: letters + digits + 1 symbol — easy to read aloud
-  const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-  let out = "";
-  for (let i = 0; i < 9; i++) {
-    out += chars[randomInt(chars.length)];
-  }
-  return out + "!";
 }
 
 export async function POST(request: NextRequest) {

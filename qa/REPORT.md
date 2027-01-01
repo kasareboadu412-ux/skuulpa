@@ -2,7 +2,7 @@
 
 Tested on 1 January 2027 with the production build against a local Supabase (Postgres 17) holding only `qa-bot-*` data. The live database, Paystack, SMS and email were not used.
 
-**Result: all 119 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
+**Result: all 136 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
 
 ## Do this first: the live database may be open to anyone
 
@@ -32,8 +32,16 @@ The order matters. Take a backup first.
    update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role":"super_admin"}'
    where email = 'YOUR_SUPER_ADMIN_EMAIL';
    ```
-2. **Run `supabase/migrations/00011_data_integrity.sql`** in the SQL editor. It only adds things, so the current app keeps working. Read any warning: it names a table whose existing duplicates you need to clean before running it again.
-3. **Deploy the code.**
+2. **Run `supabase/migrations/00011_data_integrity.sql`, then `00013_school_records.sql`** in the SQL editor. The current app keeps working with both, but the new code can't add a pupil or switch term without `00013`. Read any warning: it names a table whose existing duplicates you need to clean before running that file again.
+3. **Check which schools will lose features, then deploy the code.** Plans now expire. Seven days after a plan or trial ends, a school drops to the Free plan's limits and loses admissions, bus, feeding, academics and report cards, reports, and accounting with payroll. Nothing is deleted. New schools start on a 14-day trial, so every older school that never paid is affected at once. This lists them:
+
+   ```sql
+   select s.name, s.subscription_plan, x.status, case when x.status = 'trial' then x.trial_ends_at else x.current_period_end end as ended
+   from schools s join lateral (select * from school_subscriptions where school_id = s.id order by created_at desc limit 1) x on true
+   where (case when x.status = 'trial' then x.trial_ends_at else x.current_period_end end) < now() - interval '7 days';
+   ```
+
+   To give a school more time, use Manage → **Extend Trial** in the super admin area, or move it to a different plan there, which then has no end date.
 4. **Run `supabase/migrations/00012_close_direct_access.sql`.** This closes the hole. Before step 3 it would break the current app.
 5. **Look for damage from before.** More than one row per login here means someone may have given themselves a staff record:
 
@@ -43,7 +51,7 @@ The order matters. Take a backup first.
 
 6. In Supabase, Authentication → Sign In / Providers, turn off **Allow new users to sign up**. The app creates every account itself.
 
-Both migrations can be run more than once (tested). To undo: `00011` needs no undo. For `00012`, deploy the old code only together with the old policies, because old code can't read the closed tables.
+All three migrations can be run more than once (tested). To undo: `00011` and `00013` need no undo. For `00012`, deploy the old code only together with the old policies, because old code can't read the closed tables.
 
 **Migration risks that remain**
 
@@ -66,13 +74,13 @@ Both migrations can be run more than once (tested). To undo: `00011` needs no un
 | Terms and years | Pass | Access only | – | – | – | – | |
 | Fees, payments, MoMo import | Pass | Pass | Refused | Pass | Pass | – | |
 | Expenses and payroll | Access only | Access only | Refused | Pass | – | – | Journeys run as the accountant |
-| School subscription | Pass | – | – | – | – | Pages only | Signed test webhook only, no real payment |
+| School subscription | Pass | – | – | – | – | Pass | Signed test webhook only, no real payment |
 | Every page, desktop and phone | Pass | Pass | Pass | Pass | Pass | Pass | |
 | Every button | Pass | Pass | Pass | Pass | Pass | Not run | First 12 buttons of each page; one known P3. The super admin's buttons switch schools and plans off for the other tests |
 
 "Access only" means the role was let in, or kept out, as it should be, but no full journey was run with it. "Refused" means the role is turned away, as intended. The app has no Headteacher, Registrar or Student login, so those could not be tested: schools give the first two an Admin account, and pupils have none.
 
-**Not tested:** real Paystack, Arkesel SMS and Gemini score scanning (all need live keys), the bus and feeding journeys beyond page loads, buttons and access checks, browsers other than Chromium, and load.
+**Not tested:** real Paystack, Arkesel SMS and Gemini score scanning (all need live keys), bus and feeding beyond subscribing, cancelling, page loads, buttons and access checks, browsers other than Chromium, and load.
 
 ## Fixed
 
@@ -97,48 +105,46 @@ Both migrations can be run more than once (tested). To undo: `00011` needs no un
 | P1 | A school registering from January to August got a year that hadn't started | Right year and term |
 | P1 | "One-time" fee could not be saved; an expired plan could not be renewed | Both work |
 | P2 | Negative fees; deductions above pay; classes of another school reported as deleted; pending money missing from the ledger | Fixed |
+| P2 | Plans never ended, and a payment re-opened a suspended school | 7 days of grace, then Free limits and no plan features; paying early adds time; suspension stays |
+| P2 | Parents of a suspended school could sign in | Refused; children at other schools still show |
+| P2 | An owner's forgotten password, and the PIN of a parent with children at two schools, could not be reset | Super admin → Schools has a button for each |
+| P2 | Lists and totals stopped at 1,000 rows | All rows are read, in pupils, assessments, marks, registers, bus, feeding, expenses, late fees, MoMo matching, messages and reports. The payment ledger showed only the latest 100; it now has "Show older payments" |
+| P2 | Signing out ended every device's session | This device only |
+| P2 | A missed exam counted as 100% classwork | Counts as 0 and says "Missed exam", once any classmate has a mark for it |
+| P2 | Deleting a class took its marks, and deleting a pupil took their payments | Refused, in the database too |
+| P2 | A mark could not be cleared | Empty the box and save |
+| P2 | Switching term could stop half way | One step in the database |
+| P2 | No refund, void or remove-fee buttons; a refund kept the early payment discount | All three, with who did it and why; the discount is taken back if the bill is no longer cleared |
+| P2 | A child could be on the same bus or meal plan twice | Refused, in parallel too. Cancelling one service no longer removes the charge for another |
+| P2 | Failed and reversed MoMo rows were imported; a split could be half saved | Left out; saved whole or not at all |
+| P2 | Payroll left out the employer's SSNIT, and also PAYE and the staff's SSNIT | One extra expense line per month for all three |
+| P2 | The school that enrolled a family first knew its PIN for good | Parents are asked to choose their own, under More → Change PIN |
+| P2 | Pupils saved together got the same admission number; schools could not share numbers | The database hands them out one at a time, per school |
+| P2 | 024… and +23324… were treated as two families | One family, for the parent app, admissions, sibling discounts and messages |
+| P2 | Teachers and accountants saw colleagues' phones and emails | Names, classes and subjects only |
+| P2 | AI score scanning sent the class list to Google | Names are matched on our server (checked with a stand-in for Google) |
 | P2 | Sideways scrolling on five phone screens; icon buttons without names for screen readers | Fixed |
 
 ## Open
 
 ### P0/P1: needs action by schools
 
-- **Parents who already have a login keep the old PIN, the last 4 digits of their phone, until staff reset it.** Anyone who knows the number can sign in until then. Open the pupil, then Profile → **Reset PIN**. One reset covers all of that parent's children at the school.
+- **Parents who already have a login keep the old PIN, the last 4 digits of their phone, until staff reset it.** Anyone who knows the number can sign in until then. Open the pupil, then Profile → **Reset PIN**. One reset covers all of that parent's children at the school. Parents are also asked, every time they open the app, to choose their own PIN.
 
 ### P2
 
-Found in the code review. Those marked * were also seen while running the app.
-
 - **Nothing slows down guessing** of passwords or PINs. Random PINs have 6 digits, which helps, but old 4-digit ones are easy to guess. `api/auth/login`
-- **Plans don't expire.** A school with an expired plan keeps everything. A payment also re-opens a school you suspended. `lib/plan-limits.ts`, `api/paystack/webhook`
-- **Parents of a suspended school can still sign in.** `lib/auth-guard.ts` `requireParent`
-- **Owners can't recover a forgotten password.** Only an admin they created could help, and admins can't reset the owner.
-- **Lists stop at 1,000 rows**: pupils, assessments, enrolment report, expenses in the accounting summary. A bigger school sees wrong totals. Use `fetchAll`.
-- **Signing out ends every device's session***, not just this one. `api/auth/logout`
-- **A missed exam counts as 100% classwork**, so a pupil who was absent can rank first. `report-cards/route.ts` `computeReport`
-- **Deleting a class deletes its assessments and marks.** Deleting a pupil or school in the database deletes its payments.
-- **A mark can't be cleared** once entered.
-- **Switching the current term is several steps**; a failure in between leaves none. `lib/terms.ts`
-- **No refund or void button, and no way to remove a wrongly assigned fee.** The API can refund. A refund keeps the early payment discount.
-- **Bus and feeding**: the same child can be subscribed twice and is billed for both.
-- **MoMo import**: failed or reversed rows in the statement can be imported as payments; if a split payment fails half way, the saved half stays.
-- **Payroll leaves the employer's SSNIT out of expenses.**
-- **A parent with children at two schools can't be reset by either school**, because the new PIN would open the other school's records. There is no screen for this yet. Support can set one in the Supabase SQL editor, after checking who is asking:
+### By design, worth knowing
 
-  ```sql
-  update auth.users set encrypted_password = extensions.crypt('skuulr-pin:' || 'NEW_6_DIGIT_PIN', extensions.gen_salt('bf'))
-  where email = 'parent_PHONE@skuulr.parent';
-  ```
-
-- **The first school to enrol a family is the one shown its PIN.** If a second school enrols the same number later, that PIN opens both. Parents can't change their own PIN yet.
-- **Two pupils saved at the same instant get the same admission number***, and the second save fails with an error. Saving again works. `lib/admission.ts`
-- **Admission numbers are unique across all schools**, so two schools can't both use `001`.
-- **The same phone typed as 024… and +23324… gives a parent who sees only part of their children** unless the login is linked to them.
-- **Teachers see colleagues' phone numbers and emails** in `GET /api/teachers`.
-- **AI score scanning sends pupils' names to Google.** Parents should be told.
+- **The photo of a score sheet still goes to Google**, with any names written on it. The class list no longer does. The teacher sees a note saying so; parents should be told too.
+- **Skuulr records a refund; it doesn't send money.**
+- Schools with payments can still be deleted by the super admin, who must type the school's name first.
 
 ### P3
 
+Those marked * were also seen while running the app.
+
+- Staff can't change their own password. They keep the temporary one until it is reset again.
 - Reports → **Download** only says "coming soon".*
 - Payroll totals are cut off ("GH…") on a phone.*
 - The super admin bell always shows "2".*
@@ -162,7 +168,7 @@ npm run qa:up
 npm run qa:test
 ```
 
-One area: `npm run qa:test -- finance-flow` (or `auth-rbac`, `academic-flow`, `ux-console`, `route-matrix`). With traces: put `QA_TRACE=1` in front. To stop the database: `npm run qa:down`.
+One area: `npm run qa:test -- finance-flow` (or `auth-rbac`, `academic-flow`, `ux-console`, `route-matrix`, `school-records`). With traces: put `QA_TRACE=1` in front. To stop the database: `npm run qa:down`.
 
 The tests use the built app on port 3100 and keep using it while it runs, so stop it after changing `src/`. Results, screenshots and traces are in `qa/artifacts/` (not committed). Test data is removed before and after each run. Where Docker can't reach Supabase's usual image store, `qa/stack.mjs` takes the images from Docker Hub.
 
@@ -224,6 +230,7 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `feeding/subscriptions/[id]` | DELETE | – | – | – | – | ✓ | ✓ | – |
 | `feeding/subscriptions` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `feeding/subscriptions` | POST | – | – | – | – | ✓ | ✓ | – |
+| `fees/assignments/[id]` | DELETE | – | – | – | ✓ | ✓ | ✓ | – |
 | `fees/assignments` | GET | – | – | – | ✓ | ✓ | ✓ | – |
 | `fees/assignments` | POST | – | – | – | ✓ | ✓ | ✓ | – |
 | `fees/late-fees` | GET | – | – | – | ✓ | ✓ | ✓ | – |
@@ -260,6 +267,7 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `parent/homework/submission` | POST | – | ✓ | – | – | – | – | – |
 | `parent/homework/submission` | PUT | – | ✓ | – | – | – | – | – |
 | `parent/homework/view` | POST | – | ✓ | – | – | – | – | – |
+| `parent/pin` | POST | – | ✓ | – | – | – | – | – |
 | `parent/results` | GET | – | ✓ | – | – | – | – | – |
 | `parent/students` | GET | – | ✓ | – | – | – | – | – |
 | `payroll` | GET | – | – | – | ✓ | ✓ | ✓ | – |
@@ -290,6 +298,8 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `super-admin/plans` | GET | – | – | – | – | – | – | ✓ |
 | `super-admin/plans` | POST | – | – | – | – | – | – | ✓ |
 | `super-admin/plans` | PATCH | – | – | – | – | – | – | ✓ |
+| `super-admin/reset-parent-pin` | POST | – | – | – | – | – | – | ✓ |
+| `super-admin/schools/[id]/reset-owner-password` | POST | – | – | – | – | – | – | ✓ |
 | `super-admin/schools` | GET | – | – | – | – | – | – | ✓ |
 | `super-admin/schools` | PATCH | – | – | – | – | – | – | ✓ |
 | `super-admin/schools` | DELETE | – | – | – | – | – | – | ✓ |

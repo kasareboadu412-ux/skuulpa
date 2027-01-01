@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser, getServiceClient } from "./supabase-server";
 import { getSchoolModules, type ModuleKey } from "./modules";
+import { phoneFilter } from "./phone";
 
 export type StaffAuthContext = {
   userId: string;
@@ -11,11 +12,29 @@ export type StaffAuthContext = {
 export type ParentAuthContext = {
   userId: string;
   parentPhone: string;
+  /** The parent has not chosen their own PIN yet: a school knows the one they use. */
+  pinTemporary: boolean;
 };
 
 export type SuperAdminAuthContext = {
   userId: string;
 };
+
+type SchoolStatus = { status: string | null };
+
+/** Suspended and disabled schools are closed to everyone, parents included. */
+export function isSchoolClosed(school: SchoolStatus | SchoolStatus[] | null | undefined): boolean {
+  const status = (Array.isArray(school) ? school[0] : school)?.status;
+  return status === "suspended" || status === "disabled";
+}
+
+/**
+ * PostgREST `or` filter for a parent's children: linked to their login, or
+ * listing their phone as a contact, however the school typed the number.
+ */
+export function parentChildrenFilter(userId: string, parentPhone: string): string {
+  return `parent_user_id.eq.${userId},${phoneFilter(parentPhone)}`;
+}
 
 const STAFF_ROLES = new Set(["proprietor", "admin", "teacher", "accountant"]);
 
@@ -103,8 +122,7 @@ export async function requireStaff(): Promise<StaffAuthContext | NextResponse> {
     );
   }
 
-  const school = Array.isArray(row.school) ? row.school[0] : row.school;
-  if (school?.status === "suspended" || school?.status === "disabled") {
+  if (isSchoolClosed(row.school)) {
     return NextResponse.json(
       { error: "This school's account is suspended. Please contact Skuulr support.", code: "school_suspended" },
       { status: 403 }
@@ -214,7 +232,7 @@ export async function requireParent(): Promise<ParentAuthContext | NextResponse>
     return NextResponse.json({ error: "No phone number associated with account" }, { status: 400 });
   }
 
-  return { userId: user.id, parentPhone };
+  return { userId: user.id, parentPhone, pinTemporary: user.app_metadata?.pin_temporary !== false };
 }
 
 /**
@@ -251,7 +269,8 @@ export async function requireSuperAdmin(): Promise<SuperAdminAuthContext | NextR
 }
 
 /**
- * Verify that a student belongs to the given parent (by user_id or phone number).
+ * Verify that a student belongs to the given parent (by user_id or phone number)
+ * and that their school is open.
  * Used to prevent IDOR on parent API routes.
  */
 export async function verifyParentOwnsStudent(
@@ -262,14 +281,12 @@ export async function verifyParentOwnsStudent(
   const db = getServiceClient();
   const { data } = await db
     .from("students")
-    .select("id")
+    .select("id, school:schools(status)")
     .eq("id", studentId)
-    .or(
-      `parent_user_id.eq.${userId},parent_primary_phone.eq.${parentPhone},parent_secondary_phone.eq.${parentPhone}`
-    )
+    .or(parentChildrenFilter(userId, parentPhone))
     .eq("status", "active")
     .maybeSingle();
-  return !!data;
+  return !!data && !isSchoolClosed((data as unknown as { school: SchoolStatus | null }).school);
 }
 
 /**

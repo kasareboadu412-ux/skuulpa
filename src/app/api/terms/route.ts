@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
+import { setCurrentTerm } from "@/lib/terms";
 
 export const runtime = "nodejs";
 
@@ -59,26 +60,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Academic year not found" }, { status: 404 });
     }
 
-    if (is_current) {
-      // Exactly one current term per school (across all academic years);
-      // fee auto-billing looks it up with maybeSingle().
-      const { data: years } = await supabase
-        .from("academic_years")
-        .select("id")
-        .eq("school_id", schoolId);
-      const yearIds = (years ?? []).map((y: { id: string }) => y.id);
-      if (yearIds.length > 0) {
-        await supabase.from("terms").update({ is_current: false }).in("academic_year_id", yearIds);
-      }
-    }
-
     const { data, error } = await supabase
       .from("terms")
-      .insert([{ academic_year_id, name, start_date, end_date, is_current: is_current ?? false }])
+      .insert([{ academic_year_id, name, start_date, end_date, is_current: false }])
       .select("*, academic_year:academic_years(*)")
       .single();
 
     if (error) return NextResponse.json({ error: "Failed to create term" }, { status: 400 });
+    if (is_current) {
+      await setCurrentTerm(schoolId, data.id);
+      data.is_current = true;
+    }
     return NextResponse.json({ data }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

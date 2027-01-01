@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -31,10 +32,13 @@ export async function GET(request: NextRequest) {
     if (date_from) studentsQuery = studentsQuery.gte("enrollment_date", date_from);
     if (date_to) studentsQuery = studentsQuery.lte("enrollment_date", date_to);
 
-    const [{ data: sources }, { data: allStudents }] = await Promise.all([
-      sourcesQuery.order("created_at", { ascending: false }),
-      studentsQuery.order("enrollment_date", { ascending: false }),
+    sourcesQuery = sourcesQuery.order("created_at", { ascending: false }).order("id");
+    studentsQuery = studentsQuery.order("enrollment_date", { ascending: false }).order("id");
+    const [{ data: sources, error: sourcesError }, { data: allStudents, error: studentsError }] = await Promise.all([
+      fetchAll((from, to) => sourcesQuery.range(from, to)),
+      fetchAll((from, to) => studentsQuery.range(from, to)),
     ]);
+    if (sourcesError || studentsError) return NextResponse.json({ error: "Failed to load the report" }, { status: 400 });
 
     const sourceMap = new Map<string, { source: string; count: number; cost: number; students: unknown[] }>();
     for (const entry of sources ?? []) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canWorkWithClass, checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -22,14 +23,15 @@ export async function GET(request: NextRequest) {
       .from("assessments")
       .select("*, class:classes!inner(id, name, school_id), subject:subjects(*), term:terms(*), assessment_scores(count)")
       .eq("class.school_id", schoolId)
-      .order("date", { ascending: false });
+      .order("date", { ascending: false })
+      .order("id");
 
     if (class_id) query = query.eq("class_id", class_id);
     if (subject_id) query = query.eq("subject_id", subject_id);
     if (term_id) query = query.eq("term_id", term_id);
     if (type) query = query.eq("type", type);
 
-    const { data, error } = await query;
+    const { data, error } = await fetchAll((from, to) => query.range(from, to));
     if (error) return NextResponse.json({ error: "Failed to fetch assessments" }, { status: 400 });
     return NextResponse.json({ data });
   } catch {

@@ -48,6 +48,7 @@ const FIELD_LABELS: Array<[CsvField, string]> = [
   ["phone", "Sender number"],
   ["transaction_id", "Transaction ID"],
   ["type", "Transaction type"],
+  ["status", "Status"],
 ];
 
 const SMS_EXAMPLE = `Payment received for GHS 650.00 from KWAME BOATENG 0244123456. Reference: Yaw Boateng. Transaction ID: 52018377461.`;

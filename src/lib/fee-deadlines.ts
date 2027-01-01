@@ -109,13 +109,15 @@ export async function balances(db: Db, studentIds: string[]): Promise<Map<string
   for (let i = 0; i < studentIds.length; i += 200) {
     const chunk = studentIds.slice(i, i + 200);
     // 200 children have well over 1,000 fee lines across terms: read every page.
-    const { data: charges } = await fetchAll<{ student_id: string; amount_after_discount: number | null }>((from, to) =>
+    const { data: charges, error: chargesError } = await fetchAll<{ student_id: string; amount_after_discount: number | null }>((from, to) =>
       db.from("fee_assignments").select("id, student_id, amount_after_discount").in("student_id", chunk).order("id").range(from, to));
+    if (chargesError) throw new Error(chargesError.message);
     for (const c of charges) {
       out.set(c.student_id, (out.get(c.student_id) ?? 0) + Number(c.amount_after_discount ?? 0));
     }
-    const { data: paid } = await fetchAll<{ student_id: string; amount_paid: number }>((from, to) =>
+    const { data: paid, error: paidError } = await fetchAll<{ student_id: string; amount_paid: number }>((from, to) =>
       db.from("fee_payments").select("id, student_id, amount_paid").in("student_id", chunk).eq("status", "confirmed").order("id").range(from, to));
+    if (paidError) throw new Error(paidError.message);
     for (const p of paid) {
       out.set(p.student_id, (out.get(p.student_id) ?? 0) - Number(p.amount_paid));
     }
@@ -172,6 +174,28 @@ export async function applyEarlyPaymentDiscount(
   return !error && (data ?? []).length > 0 ? discount : 0;
 }
 
+/**
+ * Call after a payment is refunded or voided. If the family still owes without
+ * it, take back any early-payment discount given on or after the day it was
+ * paid: the bill was not cleared after all. Returns the amount taken back.
+ */
+export async function withdrawEarlyPaymentDiscount(schoolId: string, studentId: string, paidOn: string): Promise<number> {
+  const db = getServiceClient();
+  const { data, error } = await db
+    .from("fee_assignments")
+    .select("id, amount_after_discount, created_at, fee_structure:fee_structures!inner(name, school_id)")
+    .eq("student_id", studentId)
+    .eq("fee_structure.name", EARLY_DISCOUNT_NAME)
+    .eq("fee_structure.school_id", schoolId)
+    .gte("created_at", String(paidOn).slice(0, 10));
+  if (error) throw new Error(error.message);
+  if (!data.length) return 0;
+  if (((await balances(db, [studentId])).get(studentId) ?? 0) <= 0.005) return 0;
+  const { error: deleteError } = await db.from("fee_assignments").delete().in("id", data.map((l) => l.id));
+  if (deleteError) throw new Error(deleteError.message);
+  return Math.round(data.reduce((s, l) => s - Number(l.amount_after_discount ?? 0), 0) * 100) / 100;
+}
+
 export interface LateFeeRun {
   term: TermDue | null;
   amount: number;
@@ -192,18 +216,21 @@ export async function lateFees(schoolId: string, charge: boolean): Promise<LateF
   const run: LateFeeRun = { term, amount: settings.lateFeeAmount, due: !!term && today >= term.late_fee_date, overdue: [], charged: 0 };
   if (!term || !run.due || settings.lateFeeAmount <= 0) return run;
 
-  const { data: students } = await db
-    .from("students").select("id, first_name, last_name").eq("school_id", schoolId).eq("status", "active");
-  const list = (students ?? []) as Array<{ id: string; first_name: string; last_name: string }>;
+  const { data: list, error: listError } = await fetchAll<{ id: string; first_name: string; last_name: string }>((from, to) => db
+    .from("students").select("id, first_name, last_name").eq("school_id", schoolId).eq("status", "active").order("id").range(from, to));
+  if (listError) throw new Error(listError.message);
   if (list.length === 0) return run;
 
-  const { data: already } = await db
+  const { data: already, error: alreadyError } = await fetchAll<{ student_id: string }>((from, to) => db
     .from("fee_assignments")
     .select("student_id, fee_structure:fee_structures!inner(name, school_id)")
     .eq("term_id", term.id)
     .eq("fee_structure.name", LATE_FEE_NAME)
-    .eq("fee_structure.school_id", schoolId);
-  const charged = new Set(((already ?? []) as Array<{ student_id: string }>).map((a) => a.student_id));
+    .eq("fee_structure.school_id", schoolId)
+    .order("id")
+    .range(from, to));
+  if (alreadyError) throw new Error(alreadyError.message);
+  const charged = new Set(already.map((a) => a.student_id));
 
   const owed = await balances(db, list.map((s) => s.id));
   run.overdue = list

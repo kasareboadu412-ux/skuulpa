@@ -30,7 +30,7 @@ export async function DELETE(
     // Verify the subscription belongs to a student in this school.
     const { data: sub } = await supabase
       .from("feeding_subscriptions")
-      .select("id, student_id, student:students!inner(school_id)")
+      .select("id, student_id, feeding_plan:feeding_plans(name), student:students!inner(school_id)")
       .eq("id", id)
       .eq("student.school_id", schoolId)
       .maybeSingle();
@@ -43,7 +43,8 @@ export async function DELETE(
     const removedFees = await removeUnpaidServiceFees(
       schoolId,
       (sub as { student_id: string }).student_id,
-      "feeding"
+      "feeding",
+      `Feeding: ${(sub as unknown as { feeding_plan: { name: string } | null }).feeding_plan?.name ?? ""}`
     );
 
     return NextResponse.json({ data: { id }, fees_removed: removedFees });

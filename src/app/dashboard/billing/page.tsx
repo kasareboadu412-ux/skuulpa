@@ -136,7 +136,7 @@ function BillingContent() {
                 </p>
                 <p className="text-sm text-gray-500">
                   {data.expired
-                    ? "Your access has ended. Choose a plan below to continue."
+                    ? "Choose a plan below to keep your extra features. Fees, attendance and the parent portal keep working, and your records are safe."
                     : data.days_left !== null
                     ? `${data.days_left} day${data.days_left === 1 ? "" : "s"} remaining`
                     : "No expiry"}

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import {
   assignServiceFee,
@@ -25,12 +26,13 @@ export async function GET(request: NextRequest) {
       .from("bus_subscriptions")
       .select("*, student:students!inner(id, first_name, last_name, school_id), bus_route:bus_routes!inner(id, name, school_id), stop:bus_stops(*)")
       .eq("student.school_id", schoolId)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .order("id");
 
     if (student_id) query = query.eq("student_id", student_id);
     if (route_id) query = query.eq("bus_route_id", route_id);
 
-    const { data, error } = await query;
+    const { data, error } = await fetchAll((from, to) => query.range(from, to));
     if (error) return NextResponse.json({ error: "Failed to fetch bus subscriptions" }, { status: 400 });
     return NextResponse.json({ data });
   } catch {
@@ -55,6 +57,9 @@ export async function POST(request: NextRequest) {
 
     if (!student_id || !bus_route_id || !start_date) {
       return NextResponse.json({ error: "student_id, bus_route_id, and start_date are required" }, { status: 400 });
+    }
+    if ([start_date, end_date].some((d) => d && !/^\d{4}-\d{2}-\d{2}$/.test(d))) {
+      return NextResponse.json({ error: "Invalid date" }, { status: 400 });
     }
 
     // Verify student belongs to this school
@@ -83,6 +88,23 @@ export async function POST(request: NextRequest) {
     }
     if (end_date && end_date < start_date) {
       return NextResponse.json({ error: "The end date is before the start date" }, { status: 400 });
+    }
+
+    // One bus per child at a time, or two one-way trips on different routes.
+    const trip = trip_type ?? "round_trip";
+    let overlapQuery = supabase
+      .from("bus_subscriptions").select("bus_route_id, trip_type, bus_route:bus_routes(name)")
+      .eq("student_id", student_id).eq("is_active", true).or(`end_date.is.null,end_date.gte.${start_date}`);
+    if (end_date) overlapQuery = overlapQuery.lte("start_date", end_date);
+    const { data: current, error: overlapError } = await overlapQuery;
+    if (overlapError) return NextResponse.json({ error: "Failed to check the child's bus" }, { status: 400 });
+    const rides = current as unknown as Array<{ bus_route_id: string; trip_type: string; bus_route: { name: string } | null }>;
+    const clash = rides.find((r) => r.bus_route_id === bus_route_id || r.trip_type !== "one_way" || trip !== "one_way") ?? rides[1];
+    if (clash) {
+      return NextResponse.json(
+        { error: `${student.first_name} is already on the bus (${clash.bus_route?.name ?? "another route"}) for these dates. Remove that first.` },
+        { status: 409 }
+      );
     }
 
     // Price comes from the zone the family lives in. Routes with several zones
@@ -116,7 +138,7 @@ export async function POST(request: NextRequest) {
         student_id,
         bus_route_id,
         stop_id: stop_id ?? null,
-        trip_type: trip_type ?? "round_trip",
+        trip_type: trip,
         fee_amount: feeAmount,
         start_date,
         end_date: end_date ?? null,
@@ -125,6 +147,7 @@ export async function POST(request: NextRequest) {
       .select("*, student:students(*), bus_route:bus_routes(*), stop:bus_stops(*)")
       .single();
 
+    if (error?.code === "23P01") return NextResponse.json({ error: `${student.first_name} is already on this bus for these dates.` }, { status: 409 });
     if (error) return NextResponse.json({ error: "Failed to create bus subscription" }, { status: 400 });
 
     // Record the bus fee on the student's ledger so it is payable like any fee.

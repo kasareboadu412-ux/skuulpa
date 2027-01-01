@@ -91,23 +91,23 @@ export async function POST(request: NextRequest) {
       if (seen?.length) return NextResponse.json({ received: true, duplicate: true });
     }
 
-    // Calculate period dates.
-    const now = new Date();
-    const periodEnd = new Date(now);
-    if (billing === "yearly") {
-      periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-    } else {
-      periodEnd.setMonth(periodEnd.getMonth() + 1);
-    }
-
     // Update (or create) the school's subscription.
     const { data: existingSub } = must("load subscription", await db
       .from("school_subscriptions")
-      .select("id")
+      .select("id, plan_id, status, current_period_end")
       .eq("school_id", school_id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle());
+
+    // Paying for the same plan before it ends adds to the time already paid for.
+    const now = new Date();
+    const paidUntil = existingSub?.status === "active" && existingSub.plan_id === plan_id && existingSub.current_period_end
+      ? new Date(existingSub.current_period_end) : now;
+    const periodStart = paidUntil > now ? paidUntil : now;
+    const periodEnd = new Date(periodStart);
+    if (billing === "yearly") periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+    else periodEnd.setMonth(periodEnd.getMonth() + 1);
 
     const subData = {
       school_id,
@@ -127,10 +127,10 @@ export async function POST(request: NextRequest) {
     }
 
     // Mirror plan code on schools table for quick reads.
-    must("update school", await db.from("schools").update({
-      subscription_plan: planObj.code,
-      status: "active",
-    }).eq("id", school_id));
+    must("update school", await db.from("schools").update({ subscription_plan: planObj.code }).eq("id", school_id));
+    // Paying opens a new school, but not one the platform has closed.
+    must("open school", await db.from("schools").update({ status: "active" })
+      .eq("id", school_id).or("status.is.null,status.eq.pending_approval"));
 
     // Record invoice. This comes last: it is what marks the payment as handled,
     // so if anything above fails, the next delivery does it all again.
@@ -141,7 +141,7 @@ export async function POST(request: NextRequest) {
       amount: amount / 100, // convert pesewas back to GHS
       currency: "GHS",
       status: "paid",
-      period_start: now.toISOString().split("T")[0],
+      period_start: periodStart.toISOString().split("T")[0],
       period_end: periodEnd.toISOString().split("T")[0],
       paid_at: now.toISOString(),
       invoice_number: invoiceNum,

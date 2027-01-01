@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { toast } from "sonner";
 import { LateFeesDialog } from "./late-fees-dialog";
+import { ReversePaymentDialog, StudentFeesDialog, type ReversiblePayment } from "./corrections";
 import { MomoImportDialog } from "./momo-import-dialog";
 import {
   Search,
@@ -151,6 +152,7 @@ function printReceipt(r: RecordedReceipt, schoolName: string) {
 }
 
 interface FeeAssignmentRow {
+  term?: { name: string } | null;
   id: string;
   student_id: string;
   amount_after_discount: number;
@@ -167,6 +169,7 @@ interface PaymentRow {
   momo_reference: string | null;
   payment_date: string;
   status: "confirmed" | "pending" | "failed" | "refunded";
+  notes?: string | null;
   student?: StudentRow | null;
 }
 
@@ -850,6 +853,8 @@ function AssignPanel({
 
 // ─── Main page ───
 
+const LEDGER_PAGE = 100;
+
 export default function FeesPage() {
   const [activeTab, setActiveTab] = useState<"structures" | "assign" | "assignments" | "ledger">("structures");
   const [showMomoImport, setShowMomoImport] = useState(false);
@@ -861,6 +866,10 @@ export default function FeesPage() {
   const [assignments, setAssignments] = useState<FeeAssignmentRow[]>([]);
   const [paidByStudent, setPaidByStudent] = useState<Record<string, number> | null>(null);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [paymentTotal, setPaymentTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reversing, setReversing] = useState<ReversiblePayment | null>(null);
+  const [feesOf, setFeesOf] = useState<{ id: string; name: string } | null>(null);
 
   const [showFeeModal, setShowFeeModal] = useState(false);
   const [editFee, setEditFee] = useState<FeeStructure | null>(null);
@@ -869,15 +878,16 @@ export default function FeesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  // After a change on a tab, reload quietly so the tab and its dialog stay open.
+  const loadAll = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
       const [sRes, cRes, tRes, aRes, pRes] = await Promise.all([
         fetch("/api/fees/structures"),
         fetch("/api/classes"),
         fetch("/api/terms"),
         fetch("/api/fees/assignments"),
-        fetch("/api/fees/payments?limit=100"),
+        fetch(`/api/fees/payments?limit=${LEDGER_PAGE}`),
       ]);
       const [sData, cData, tData, aData, pData] = await Promise.all([
         sRes.json(), cRes.json(), tRes.json(), aRes.json(), pRes.json(),
@@ -886,7 +896,7 @@ export default function FeesPage() {
       if (cRes.ok) setClasses((cData.data ?? []).map((c: ClassRow) => ({ id: c.id, name: c.name })));
       if (tRes.ok) setTerms(tData.data ?? []);
       if (aRes.ok) { setAssignments(aData.data ?? []); setPaidByStudent(aData.paid_by_student ?? null); }
-      if (pRes.ok) setPayments(pData.data ?? []);
+      if (pRes.ok) { setPayments(pData.data ?? []); setPaymentTotal(pData.pagination?.total ?? 0); }
     } catch {
       toast.error("Failed to load fees data");
     } finally {
@@ -895,6 +905,23 @@ export default function FeesPage() {
   }, []);
 
   useEffect(() => { void loadAll(); }, [loadAll]);
+
+  const loadMorePayments = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await fetch(`/api/fees/payments?limit=${LEDGER_PAGE}&page=${Math.floor(payments.length / LEDGER_PAGE) + 1}`);
+      const data = await res.json();
+      if (!res.ok) { toast.error(data.error || "Failed to load payments"); return; }
+      setPayments((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...((data.data ?? []) as PaymentRow[]).filter((p) => !seen.has(p.id))];
+      });
+    } catch {
+      toast.error("Network error");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Aggregate per-student rows for the assignments tab
   const studentRows = useMemo(() => {
@@ -1153,6 +1180,7 @@ export default function FeesPage() {
                     <th className="pb-3 font-medium">Balance</th>
                     <th className="pb-3 font-medium">Status</th>
                     <th className="pb-3 font-medium">Parent Phone</th>
+                    <th className="pb-3 font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1166,6 +1194,9 @@ export default function FeesPage() {
                       <td className="py-3 font-semibold">{formatCurrency(sf.balance)}</td>
                       <td className="py-3"><FeeStatusBadge status={sf.status} /></td>
                       <td className="py-3 text-gray-600">{sf.parentPhone}</td>
+                      <td className="py-3">
+                        <Button size="sm" variant="outline" onClick={() => setFeesOf({ id: sf.student_id, name: sf.studentName })}>View fees</Button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1210,13 +1241,35 @@ export default function FeesPage() {
                       <td className="py-3 font-semibold">{formatCurrency(Number(p.amount_paid))}</td>
                       <td className="py-3 text-gray-600 capitalize">{(p.payment_method ?? "—").replace(/_/g, " ")}</td>
                       <td className="py-3 text-gray-500 text-xs">{p.momo_reference ?? "—"}</td>
-                      <td className="py-3"><PaymentStatusBadge status={p.status} /></td>
                       <td className="py-3">
-                        {p.status === "pending" && (
-                          <Button size="sm" variant="outline" onClick={() => handleConfirmPayment(p.id)}>
-                            Confirm
-                          </Button>
+                        <PaymentStatusBadge status={p.status} />
+                        {(p.status === "refunded" || p.status === "failed") && p.notes && (
+                          <p className="mt-1 max-w-[220px] text-xs text-gray-500">{p.notes.split("\n").pop()}</p>
                         )}
+                      </td>
+                      <td className="py-3">
+                        <div className="flex gap-1">
+                          {p.status === "pending" && (
+                            <Button size="sm" variant="outline" onClick={() => handleConfirmPayment(p.id)}>
+                              Confirm
+                            </Button>
+                          )}
+                          {(p.status === "pending" || p.status === "confirmed") && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600"
+                              onClick={() => setReversing({
+                                id: p.id,
+                                amount: Number(p.amount_paid),
+                                studentName: p.student ? `${p.student.first_name} ${p.student.last_name}` : "this pupil",
+                                status: p.status as "pending" | "confirmed",
+                              })}
+                            >
+                              {p.status === "confirmed" ? "Refund" : "Void"}
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1225,9 +1278,33 @@ export default function FeesPage() {
               {payments.length === 0 && (
                 <p className="text-center text-gray-500 py-8">No payments recorded yet.</p>
               )}
+              {payments.length < paymentTotal && (
+                <div className="flex flex-col items-center gap-2 pt-4 text-sm text-gray-500">
+                  <p>Showing {payments.length} of {paymentTotal} payments</p>
+                  <Button variant="outline" size="sm" onClick={loadMorePayments} disabled={loadingMore}>{loadingMore ? "Loading..." : "Show older payments"}</Button>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {reversing && (
+        <ReversePaymentDialog payment={reversing} onClose={() => setReversing(null)} onDone={() => void loadAll(true)} />
+      )}
+      {feesOf && (
+        <StudentFeesDialog
+          studentName={feesOf.name}
+          lines={assignments.filter((a) => a.student?.id === feesOf.id).map((a) => ({
+            id: a.id,
+            name: a.fee_structure?.name ?? "Fee",
+            term: a.term?.name ?? "No term",
+            amount: Number(a.amount_after_discount ?? 0),
+            hasPayment: (a.fee_payments ?? []).some((p) => p.status === "confirmed" || p.status === "pending"),
+          }))}
+          onClose={() => setFeesOf(null)}
+          onRemoved={() => void loadAll(true)}
+        />
       )}
 
       <FeeStructureModal

@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
     .limit(1);
   if (alreadyPosted && alreadyPosted.length > 0) {
     return NextResponse.json(
-      { error: `Payroll for ${period} has already been posted. Delete those salary expenses first to re-run it.` },
+      { error: `Payroll for ${period} has already been posted. Delete its salary, PAYE and SSNIT expenses first to re-run it.` },
       { status: 409 }
     );
   }
@@ -134,10 +134,22 @@ export async function POST(request: NextRequest) {
     date: payrollDate,
   }));
 
-  const { error } = await supabase.from("expenses").insert(expenseRows);
+  // Net pay is not all the school spends: the tax and pension it holds back from
+  // staff, and its own SSNIT contribution, are paid over as well.
+  const toPayOver = Math.round(payslips.reduce((s, p) => s + p.paye + p.ssnit_employee + p.ssnit_employer, 0) * 100) / 100;
+  const taxRow = {
+    school_id: schoolId,
+    payroll_key: `${month}#tax`,
+    category: "salary",
+    amount: toPayOver,
+    description: `PAYE and SSNIT for ${period} (includes the school's own contribution)`,
+    date: payrollDate,
+  };
+
+  const { error } = await supabase.from("expenses").insert(toPayOver > 0 ? [...expenseRows, taxRow] : expenseRows);
   if (error?.code === "23505") {
     return NextResponse.json(
-      { error: `Payroll for ${period} has already been posted. Delete those salary expenses first to re-run it.` },
+      { error: `Payroll for ${period} has already been posted. Delete its salary, PAYE and SSNIT expenses first to re-run it.` },
       { status: 409 }
     );
   }
@@ -147,6 +159,6 @@ export async function POST(request: NextRequest) {
   const totalEmployer = payslips.reduce((s, p) => s + p.total_employer_cost, 0);
 
   return NextResponse.json({
-    data: { payslips, period, total_net: totalNet, total_employer_cost: totalEmployer },
+    data: { payslips, period, total_net: totalNet, total_employer_cost: totalEmployer, tax_and_pension: toPayOver },
   }, { status: 201 });
 }

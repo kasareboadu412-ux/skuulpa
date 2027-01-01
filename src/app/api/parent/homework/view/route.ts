@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireParent } from "@/lib/auth-guard";
+import { isSchoolClosed, parentChildrenFilter, requireParent } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -27,13 +27,13 @@ export async function POST(request: NextRequest) {
 
     const { data: ownChild } = await supabase
       .from("students")
-      .select("id")
+      .select("id, school:schools(status)")
       .eq("class_id", (hw as { class_id: string }).class_id)
       .eq("status", "active")
-      .or(`parent_user_id.eq.${userId},parent_primary_phone.eq.${parentPhone},parent_secondary_phone.eq.${parentPhone}`)
+      .or(parentChildrenFilter(userId, parentPhone))
       .limit(1)
       .maybeSingle();
-    const owns = !!ownChild;
+    const owns = !!ownChild && !isSchoolClosed((ownChild as unknown as { school: { status: string | null } | null }).school);
     if (!owns) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
     // unique(homework_id, parent_phone): viewing again is a no-op, not an error.

@@ -128,12 +128,13 @@ export async function assignServiceFee(opts: {
  * is cancelled. Only assignments with NO payments are deleted — anything the
  * parent has already paid toward is preserved as a record.
  *
- * Returns the number of assignments removed.
+ * `service` is the one cancelled ("Bus: Madina Route"); a child can have several. Returns the number of assignments removed.
  */
 export async function removeUnpaidServiceFees(
   schoolId: string,
   studentId: string,
-  category: "bus" | "feeding"
+  category: "bus" | "feeding",
+  service: string
 ): Promise<number> {
   const db = getServiceClient();
   const termId = await getCurrentTermId(db, schoolId);
@@ -141,20 +142,20 @@ export async function removeUnpaidServiceFees(
 
   const { data: assignments } = await db
     .from("fee_assignments")
-    .select("id, fee_structure:fee_structures!inner(category, school_id), fee_payments(status)")
+    .select("id, fee_structure:fee_structures!inner(name, category, school_id), fee_payments(status)")
     .eq("student_id", studentId)
     .eq("term_id", termId);
 
   type Row = {
     id: string;
-    fee_structure: { category: string; school_id: string } | { category: string; school_id: string }[] | null;
+    fee_structure: { name: string; category: string; school_id: string } | { name: string; category: string; school_id: string }[] | null;
     fee_payments: Array<{ status: string }> | null;
   };
 
   const toDelete: string[] = [];
   for (const a of (assignments ?? []) as unknown as Row[]) {
     const fs = Array.isArray(a.fee_structure) ? a.fee_structure[0] : a.fee_structure;
-    if (!fs || fs.category !== category || fs.school_id !== schoolId) continue;
+    if (!fs || fs.category !== category || fs.school_id !== schoolId || ![" (", " –"].some((end) => fs.name.startsWith(service + end))) continue;
     // Any payment row (confirmed, pending, refunded…) still references the
     // assignment, and deleting it would fail on the foreign key — keep it.
     const hasPayment = (a.fee_payments ?? []).some((p) => p.status !== "failed");
@@ -162,6 +163,7 @@ export async function removeUnpaidServiceFees(
   }
 
   if (toDelete.length > 0) {
+    await db.from("fee_payments").update({ fee_assignment_id: null }).in("fee_assignment_id", toDelete).eq("status", "failed");
     await db.from("fee_assignments").delete().in("id", toDelete);
   }
   return toDelete.length;

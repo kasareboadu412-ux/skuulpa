@@ -352,7 +352,7 @@ export default function FeedingPage() {
       const [pRes, sRes, aRes] = await Promise.all([
         fetch("/api/feeding/plans"),
         fetch("/api/feeding/subscriptions"),
-        fetch(`/api/feeding/attendance?date=${today}&limit=1000`),
+        fetch(`/api/feeding/attendance?date=${today}&all=1`),
       ]);
       const [pData, sData, aData] = await Promise.all([pRes.json(), sRes.json(), aRes.json()]);
       if (pRes.ok) setPlans(pData.data ?? []);

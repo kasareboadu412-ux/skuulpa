@@ -1,4 +1,5 @@
 import { getServiceClient } from "./supabase-server";
+import { phoneKey } from "./phone";
 
 type Db = ReturnType<typeof getServiceClient>;
 
@@ -49,8 +50,9 @@ export async function findYoungerSiblings(db: Db, schoolId: string, studentIds: 
   for (const r of rows) {
     for (const p of [r.parent_primary_phone, r.parent_secondary_phone]) {
       if (!p) continue;
-      const cur = firstByPhone.get(p);
-      if (!cur || order(r) < order(cur)) firstByPhone.set(p, r);
+      const key = phoneKey(p);
+      const cur = firstByPhone.get(key);
+      if (!cur || order(r) < order(cur)) firstByPhone.set(key, r);
     }
   }
 
@@ -59,7 +61,7 @@ export async function findYoungerSiblings(db: Db, schoolId: string, studentIds: 
     const me = byId.get(id);
     if (!me) continue;
     const phones = [me.parent_primary_phone, me.parent_secondary_phone].filter((p): p is string => !!p);
-    if (phones.some((p) => firstByPhone.get(p)?.id !== id)) out.add(id);
+    if (phones.some((p) => firstByPhone.get(phoneKey(p))?.id !== id)) out.add(id);
   }
   return out;
 }

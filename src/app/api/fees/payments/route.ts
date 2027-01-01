@@ -41,6 +41,7 @@ export async function GET(request: NextRequest) {
 
     const { data, error, count } = await query
       .order("payment_date", { ascending: false })
+      .order("id")
       .range(offset, offset + limit - 1);
 
     if (error) return NextResponse.json({ error: "Failed to fetch payments" }, { status: 400 });

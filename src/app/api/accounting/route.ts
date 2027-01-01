@@ -57,12 +57,17 @@ export async function GET(request: NextRequest) {
       .from("expenses")
       .select("id, category, amount, description, date")
       .eq("school_id", schoolId)
-      .order("date", { ascending: false });
+      .order("date", { ascending: false })
+      .order("id");
 
     if (dateFrom) expenseQuery = expenseQuery.gte("date", dateFrom);
     if (dateTo) expenseQuery = expenseQuery.lte("date", dateTo);
 
-    const [{ data: payments }, { data: expenses }] = await Promise.all([incomeQuery, expenseQuery]);
+    const [{ data: payments, error: incomeError }, { data: expenses, error: expenseError }] = await Promise.all([
+      incomeQuery,
+      fetchAll((from, to) => expenseQuery.range(from, to)),
+    ]);
+    if (incomeError || expenseError) return NextResponse.json({ error: "Failed to load the accounts" }, { status: 400 });
 
     // ── Income aggregation ──
     const incomeByCat = new Map<string, CategoryTotal>();

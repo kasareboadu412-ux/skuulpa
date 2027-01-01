@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule } from "@/lib/auth-guard";
 import { canWorkWithClass } from "@/lib/school-refs";
 
@@ -21,13 +22,14 @@ export async function GET(request: NextRequest) {
       .from("assessment_scores")
       .select("*, assessment:assessments!inner(id, name, class:classes!inner(id, name, school_id), subject:subjects(*)), student:students(*)")
       .eq("assessment.class.school_id", schoolId)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .order("id");
 
     if (assessment_id) query = query.eq("assessment_id", assessment_id);
     if (student_id) query = query.eq("student_id", student_id);
     if (class_id) query = query.eq("assessment.class_id", class_id);
 
-    const { data, error } = await query;
+    const { data, error } = await fetchAll((from, to) => query.range(from, to));
     if (error) return NextResponse.json({ error: "Failed to fetch scores" }, { status: 400 });
     return NextResponse.json({ data });
   } catch {
@@ -57,6 +59,13 @@ async function hasOutsider(assessmentId: string, classId: string, schoolId: stri
   ]);
   const ok = new Set([...(inClass ?? []).map((s) => s.id), ...(marked ?? []).map((s) => s.student_id)]);
   return ids.some((id) => !ok.has(id));
+}
+
+const isBlank = (score: unknown) => score === undefined || score === null || score === "";
+
+/** Take marks out again: the pupil goes back to not marked. */
+async function clearScores(assessmentId: string, studentIds: string[]) {
+  return getServiceClient().from("assessment_scores").delete().eq("assessment_id", assessmentId).in("student_id", studentIds);
 }
 
 export async function POST(request: NextRequest) {
@@ -101,12 +110,15 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Some of these pupils are not in this class" }, { status: 400 });
       }
 
-      const validatedScores = scores.map((s: { student_id: string; score?: number; remarks?: string }) => ({
+      type Entry = { student_id: string; score?: number | string | null; remarks?: string };
+      const blank = (s: Entry) => isBlank(s.score) && !s.remarks;
+      const validatedScores = (scores as Entry[]).filter((s) => !blank(s)).map((s) => ({
         assessment_id,
         student_id: s.student_id,
-        score: s.score !== undefined ? s.score : null,
+        score: isBlank(s.score) ? null : s.score,
         remarks: s.remarks ?? null,
       }));
+      const cleared = (scores as Entry[]).filter(blank).map((s) => s.student_id);
 
       const { data, error } = await supabase
         .from("assessment_scores")
@@ -114,7 +126,11 @@ export async function POST(request: NextRequest) {
         .select("*, assessment:assessments(*), student:students(*)");
 
       if (error) return NextResponse.json({ error: "Failed to save scores" }, { status: 400 });
-      return NextResponse.json({ data, count: data?.length ?? 0 }, { status: 201 });
+      if (cleared.length) {
+        const { error: clearError } = await clearScores(assessment_id, cleared);
+        if (clearError) return NextResponse.json({ error: "The marks were saved, but the blank ones could not be cleared" }, { status: 400 });
+      }
+      return NextResponse.json({ data, count: data?.length ?? 0, cleared: cleared.length }, { status: 201 });
     }
 
     const { assessment_id, student_id, score, remarks } = body;
@@ -142,10 +158,16 @@ export async function POST(request: NextRequest) {
     const singleErr = scoreError(score, Number((assessment as { max_score: number | null }).max_score ?? 0));
     if (singleErr) return NextResponse.json({ error: singleErr }, { status: 400 });
 
+    if (isBlank(score) && !remarks) {
+      const { error: clearError } = await clearScores(assessment_id, [student_id]);
+      if (clearError) return NextResponse.json({ error: "Failed to clear score" }, { status: 400 });
+      return NextResponse.json({ data: null, cleared: 1 });
+    }
+
     const { data, error } = await supabase
       .from("assessment_scores")
       .upsert(
-        [{ assessment_id, student_id, score: score ?? null, remarks: remarks ?? null }],
+        [{ assessment_id, student_id, score: isBlank(score) ? null : score, remarks: remarks ?? null }],
         { onConflict: "assessment_id, student_id", ignoreDuplicates: false }
       )
       .select("*, assessment:assessments(*), student:students(*)")

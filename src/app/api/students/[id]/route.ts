@@ -131,6 +131,7 @@ export async function PATCH(
       .select("*, class:classes(*)")
       .single();
 
+    if (error?.code === "23505") return NextResponse.json({ error: "That admission number is already used at your school" }, { status: 409 });
     if (error) return NextResponse.json({ error: "Failed to update student" }, { status: 400 });
     return NextResponse.json({ data, parent_login: parentLogin });
   } catch {

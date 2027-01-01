@@ -24,7 +24,7 @@ import {
   UserPlus,
   Wallet,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@radix-ui/react-avatar";
 import {
@@ -90,7 +90,7 @@ export default function DashboardLayout({
   const [loggingOut, setLoggingOut] = useState(false);
   const [role, setRole] = useState<string | null>(null);
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
-  const [billing, setBilling] = useState<{ expired: boolean; is_trial: boolean; days_left: number | null } | null>(null);
+  const [billing, setBilling] = useState<{ expired: boolean; lapsed: boolean; extras_off_at: string | null; is_trial: boolean; days_left: number | null } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -105,7 +105,7 @@ export default function DashboardLayout({
         } else setEnabledModules([]);
         if (billRes.ok) {
           const b = (await billRes.json()).data;
-          setBilling({ expired: b.expired, is_trial: b.is_trial, days_left: b.days_left });
+          setBilling({ expired: b.expired, lapsed: b.lapsed, extras_off_at: b.extras_off_at, is_trial: b.is_trial, days_left: b.days_left });
         }
       } catch {
         setEnabledModules([]);
@@ -302,7 +302,9 @@ export default function DashboardLayout({
             }`}
           >
             {billing.expired
-              ? "⚠ Your subscription has expired — click here to choose a plan and continue using Skuulr."
+              ? billing.lapsed
+                ? "⚠ Your plan has ended, so its extra features are off. Your records are safe. Choose a plan to turn them back on."
+                : `⚠ Your plan has ended. Its extra features switch off on ${formatDate(billing.extras_off_at ?? "")}. Choose a plan to keep them.`
               : `Your free trial ends in ${billing.days_left} day${billing.days_left === 1 ? "" : "s"}. Upgrade now →`}
           </Link>
         )}

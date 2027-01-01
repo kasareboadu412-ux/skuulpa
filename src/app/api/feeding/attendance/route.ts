@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
+import { fetchAll } from "@/lib/fetch-all";
 import { requireStaffModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -25,13 +26,21 @@ export async function GET(request: NextRequest) {
       .from("daily_feeding_attendance")
       .select("*, student:students!inner(id, first_name, last_name, school_id, class:classes(*))", { count: "exact" })
       .eq("student.school_id", schoolId)
-      .order("date", { ascending: false });
+      .order("date", { ascending: false })
+      .order("id");
 
     if (date) query = query.eq("date", date);
     if (student_id) query = query.eq("student_id", student_id);
     if (date_from) query = query.gte("date", date_from);
     if (date_to) query = query.lte("date", date_to);
     if (class_id) query = query.eq("student.class_id", class_id);
+
+    // A day's whole register, however many pupils.
+    if (date && searchParams.get("all") === "1") {
+      const { data, error } = await fetchAll((from, to) => query.range(from, to));
+      if (error) return NextResponse.json({ error: "Failed to fetch feeding attendance" }, { status: 400 });
+      return NextResponse.json({ data, pagination: { page: 1, limit: data.length, total: data.length } });
+    }
 
     const { data, error, count } = await query.range(offset, offset + limit - 1);
     if (error) return NextResponse.json({ error: "Failed to fetch feeding attendance" }, { status: 400 });

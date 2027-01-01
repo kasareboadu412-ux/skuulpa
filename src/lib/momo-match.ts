@@ -1,5 +1,6 @@
 import { getServiceClient } from "./supabase-server";
 import { balances } from "./fee-deadlines";
+import { fetchAll } from "./fetch-all";
 import { normalizePhone, type MomoRow } from "./momo-parse";
 
 type Db = ReturnType<typeof getServiceClient>;
@@ -106,12 +107,14 @@ function splitByBalance(ids: string[], amount: number, bal: Map<string, number>)
 
 /** Match each MoMo row to the child (or siblings) it pays for. */
 export async function matchMomoRows(db: Db, schoolId: string, rows: MomoRow[]): Promise<RowMatch[]> {
-  const { data } = await db
+  const { data: students, error } = await fetchAll<StudentRow>((from, to) => db
     .from("students")
     .select("id, first_name, last_name, admission_number, parent_primary_phone, parent_secondary_phone, class:classes(name)")
     .eq("school_id", schoolId)
-    .eq("status", "active");
-  const students = (data ?? []) as unknown as StudentRow[];
+    .eq("status", "active")
+    .order("id")
+    .range(from, to));
+  if (error) throw new Error(error.message);
   const bal = await balances(db, students.map((s) => s.id));
   const toMatch = (s: StudentRow): MatchStudent => ({
     id: s.id,

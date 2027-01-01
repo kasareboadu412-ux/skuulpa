@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
 import { requireFinance } from "@/lib/auth-guard";
-import { applyEarlyPaymentDiscount } from "@/lib/fee-deadlines";
+import { applyEarlyPaymentDiscount, withdrawEarlyPaymentDiscount } from "@/lib/fee-deadlines";
 
 export const runtime = "nodejs";
 
@@ -49,7 +49,7 @@ export async function PATCH(
     // Verify payment belongs to this school via student
     const { data: existing } = await supabase
       .from("fee_payments")
-      .select("id, receipt_number, student:students!inner(school_id)")
+      .select("id, status, notes, receipt_number, student:students!inner(school_id)")
       .eq("id", id)
       .eq("student.school_id", schoolId)
       .single();
@@ -66,6 +66,14 @@ export async function PATCH(
     }
     if (body.status === "confirmed") {
       updateData.verified_at = new Date().toISOString();
+    }
+    // Money taken off a bill again: keep who did it and why with the payment.
+    const reversing = (body.status === "refunded" || body.status === "failed") && existing.status !== body.status;
+    if (reversing) {
+      const reason = String(body.reason ?? "").trim().slice(0, 300);
+      const { data: me } = await supabase.from("teachers").select("first_name, last_name").eq("user_id", auth.userId).maybeSingle();
+      const line = `${body.status === "refunded" ? "Refunded" : "Voided"} ${new Date().toISOString().slice(0, 10)} by ${me ? `${me.first_name} ${me.last_name}` : "staff"}${reason ? `: ${reason}` : ""}`;
+      updateData.notes = [body.notes ?? existing.notes, line].filter(Boolean).join("\n");
     }
 
     const { data, error } = await supabase
@@ -109,7 +117,12 @@ export async function PATCH(
     if (body.status === "confirmed" && data?.student_id) {
       try { earlyDiscount = await applyEarlyPaymentDiscount(schoolId, data.student_id, data.payment_date); } catch { /* ignore */ }
     }
-    return NextResponse.json({ data, early_payment_discount: earlyDiscount });
+    let discountRemoved = 0;
+    if (reversing && existing.status === "confirmed") {
+      try { discountRemoved = await withdrawEarlyPaymentDiscount(schoolId, data.student_id, data.payment_date); }
+      catch { return NextResponse.json({ error: "The payment was reversed, but its early-payment discount could not be checked. Look at this pupil's fees." }, { status: 500 }); }
+    }
+    return NextResponse.json({ data, early_payment_discount: earlyDiscount, early_discount_removed: discountRemoved });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

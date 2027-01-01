@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireParent } from "@/lib/auth-guard";
+import { isSchoolClosed, parentChildrenFilter, requireParent } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 export async function GET() {
   const auth = await requireParent();
   if (auth instanceof NextResponse) return auth;
-  const { userId, parentPhone } = auth;
+  const { userId, parentPhone, pinTemporary } = auth;
 
   try {
     const supabase = getServiceClient();
@@ -31,6 +31,7 @@ export async function GET() {
         profile_photo_url,
         medical_info,
         class_id,
+        home_school:schools(status),
         class:class_id (
           id,
           name,
@@ -45,7 +46,7 @@ export async function GET() {
         )
       `)
       .or(
-        `parent_user_id.eq.${userId},parent_primary_phone.eq.${parentPhone},parent_secondary_phone.eq.${parentPhone}`
+        parentChildrenFilter(userId, parentPhone)
       )
       .eq("status", "active")
       .order("first_name", { ascending: true });
@@ -54,7 +55,10 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ students: data ?? [] });
+    const students = ((data ?? []) as unknown as Array<{ home_school: { status: string | null } | null }>)
+      .filter((s) => !isSchoolClosed(s.home_school))
+      .map(({ home_school: _school, ...student }) => student);
+    return NextResponse.json({ students, pin_temporary: pinTemporary });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

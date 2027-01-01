@@ -31,8 +31,12 @@ export async function POST(request: NextRequest) {
 
     const db = getServiceClient();
     const ids = [...new Set(items.flatMap((i) => (i.allocations ?? []).map((a) => a.student_id)))];
-    const { data: own } = await db.from("students").select("id").eq("school_id", schoolId).in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
-    const ownIds = new Set((own ?? []).map((s: { id: string }) => s.id));
+    const ownIds = new Set<string>();
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data: own, error: ownError } = await db.from("students").select("id").eq("school_id", schoolId).in("id", ids.slice(i, i + 200));
+      if (ownError) return NextResponse.json({ error: "Couldn't load the children" }, { status: 500 });
+      for (const s of own) ownIds.add(s.id);
+    }
 
     const txIds = [...new Set(items.map((i) => String(i.transaction_id ?? "").trim()).filter(Boolean))];
     const recorded = new Set<string>();
@@ -71,10 +75,9 @@ export async function POST(request: NextRequest) {
       const notes = `MoMo import${from ? ` from ${from}` : ""}${allocs.length > 1 ? ` (split between ${allocs.length} children)` : ""}`;
       const method = NETWORKS.includes(String(item.network)) ? item.network : "momomtn";
 
-      let failed = false;
-      for (const a of allocs) {
-        const receipt = `RCP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-        const { error } = await db.from("fee_payments").insert({
+      const receipts = allocs.map(() => `RCP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`);
+      // One insert for the whole split: every child's share is saved, or none.
+      const { error } = await db.from("fee_payments").insert(allocs.map((a, i) => ({
           student_id: a.student_id,
           fee_assignment_id: null,
           amount_paid: a.amount,
@@ -82,19 +85,19 @@ export async function POST(request: NextRequest) {
           payment_method: method,
           transaction_id: tx || null,
           momo_reference: String(item.reference ?? "").slice(0, 200) || null,
-          receipt_number: receipt,
+          receipt_number: receipts[i],
           status: "confirmed",
           payment_date: when,
           verified_at: new Date().toISOString(),
           notes,
-        });
-        if (error) { failed = true; break; }
-        created.push({ row: item.row, student_id: a.student_id, amount: a.amount, receipt_number: receipt });
+      })));
+      if (error) { errors.push({ row: item.row, error: "Couldn't save this payment" }); continue; }
+      allocs.forEach((a, i) => {
+        created.push({ row: item.row, student_id: a.student_id, amount: a.amount, receipt_number: receipts[i] });
         const prev = touched.get(a.student_id);
         if (!prev || when > prev) touched.set(a.student_id, when);
-      }
-      if (failed) errors.push({ row: item.row, error: "Couldn't save this payment" });
-      else if (tx) recorded.add(tx);
+      });
+      if (tx) recorded.add(tx);
     }
 
     let discounts = 0;

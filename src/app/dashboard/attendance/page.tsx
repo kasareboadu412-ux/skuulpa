@@ -59,7 +59,7 @@ export default function AttendancePage() {
     setLoading(true);
     try {
       const [rRes, nRes, sRes] = await Promise.all([
-        fetch(`/api/attendance?date=${date}&limit=1000`),
+        fetch(`/api/attendance?date=${date}&all=1`),
         fetch(`/api/attendance/absences?date=${date}&limit=50`),
         fetch(`/api/students?status=active`),
       ]);

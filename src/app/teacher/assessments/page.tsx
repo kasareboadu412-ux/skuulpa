@@ -69,6 +69,8 @@ export default function TeacherAssessmentsPage() {
   const [scanning, setScanning] = useState(false);
   const [scanResults, setScanResults] = useState<Array<{ student_id: string; score: number | null; matched_name: string }> | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanUnmatched, setScanUnmatched] = useState<string[]>([]);
+  const [savedScores, setSavedScores] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -152,6 +154,7 @@ export default function TeacherAssessmentsPage() {
     setScoreTab("manual");
     setScanImage(null); setScanPreview(null); setScanResults(null); setScanError(null);
     setScoreModal({ open: true, assessment });
+    setScores({}); setSavedScores({});
     try {
       const [sRes, scoreRes] = await Promise.all([
         fetch(`/api/students?class_id=${assessment.class.id}&status=active`),
@@ -164,6 +167,7 @@ export default function TeacherAssessmentsPage() {
         if (s.score !== null) existing[s.student_id] = String(s.score);
       }
       setScores(existing);
+      setSavedScores(existing);
     } catch {
       toast.error("Failed to load roster");
     }
@@ -194,12 +198,12 @@ export default function TeacherAssessmentsPage() {
         admission_number: (s as Student & { admission_number?: string | null }).admission_number ?? null,
       }))));
       fd.append("max_score", String(scoreModal.assessment.max_score));
-      fd.append("assessment_name", scoreModal.assessment.name);
 
       const res = await fetch("/api/academics/scores/upload", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) { setScanError(data.error || "Scan failed"); return; }
       setScanResults(data.scores ?? []);
+      setScanUnmatched(data.unmatched ?? []);
       // Pre-fill manual scores so teacher can review/edit before saving.
       const merged = { ...scores };
       for (const r of data.scores ?? []) {
@@ -217,9 +221,10 @@ export default function TeacherAssessmentsPage() {
     if (!scoreModal.assessment) return;
     setSavingScores(true);
     try {
+      // An emptied box clears the mark that was there; one never filled in is left out.
       const scoresArray = Object.entries(scores)
-        .filter(([_, v]) => v !== "")
-        .map(([student_id, v]) => ({ student_id, score: Number(v) }));
+        .filter(([id, v]) => v !== "" || savedScores[id] !== undefined)
+        .map(([student_id, v]) => ({ student_id, score: v === "" ? null : Number(v) }));
       const res = await fetch("/api/academics/scores", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -227,7 +232,7 @@ export default function TeacherAssessmentsPage() {
       });
       const data = await res.json();
       if (!res.ok) { toast.error(data.error || "Failed to save"); return; }
-      toast.success(`Saved ${data.count ?? 0} scores`);
+      toast.success(`Saved ${data.count ?? 0} scores${data.cleared ? `, cleared ${data.cleared}` : ""}`);
       setScoreModal({ open: false, assessment: null });
       void load();
     } catch {
@@ -408,6 +413,9 @@ export default function TeacherAssessmentsPage() {
                   <p className="text-sm text-gray-600">
                     Take a clear photo of your handwritten score sheet. Scores will be extracted automatically — you can review and correct them before saving.
                   </p>
+                  <p className="text-xs text-gray-500">
+                    The photo, with any names written on it, is sent to Google to be read. Your class list is not.
+                  </p>
 
                   {/* Image picker */}
                   <input
@@ -455,6 +463,11 @@ export default function TeacherAssessmentsPage() {
                         <CheckCircle2 className="h-4 w-4" />
                         {scanResults.length} scores detected — review and edit below, then Save Scores.
                       </div>
+                      {scanUnmatched.length > 0 && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                          Could not match to one pupil: {scanUnmatched.join(", ")}. Type these in yourself.
+                        </p>
+                      )}
                       <div className="space-y-2">
                         {roster.map((s) => {
                           const hit = scanResults.find((r) => r.student_id === s.id);

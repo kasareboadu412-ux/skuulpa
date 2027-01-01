@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parentPinPassword, phoneVariants } from "@/lib/parent-account";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { resolveRole } from "@/lib/auth-guard";
+import { isSchoolClosed, resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
 
 export const runtime = "nodejs";
@@ -103,7 +103,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
   const role = resolveRole(user) || undefined;
 
   if (!role) {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     return NextResponse.json(
       { error: "This account isn't linked to a school. Please contact your school administrator." },
       { status: 403 }
@@ -112,7 +112,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
 
   if (role === "parent") {
     // This user exists but is a parent — redirect to parent flow
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     return NextResponse.json(
       { error: "This account is registered as a parent. Please use the Parent Login option." },
       { status: 403 }
@@ -130,7 +130,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
     const schoolRaw = (staffRow as { school: { status: string | null } | { status: string | null }[] | null } | null)?.school;
     const schoolStatus = (Array.isArray(schoolRaw) ? schoolRaw[0] : schoolRaw)?.status;
     if (schoolStatus === "suspended" || schoolStatus === "disabled") {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" });
       return NextResponse.json(
         { error: "This school's account is suspended. Please contact Skuulr support." },
         { status: 403 }
@@ -163,7 +163,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
       const t = teacher as unknown as Teachers;
 
       if (t.status === "suspended" || t.status === "terminated") {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: "local" });
         return NextResponse.json(
           { error: "Your account has been deactivated. Please contact your school administrator." },
           { status: 403 }
@@ -339,7 +339,7 @@ async function handleParentLogin(body: Record<string, unknown>) {
   const role = resolveRole(user) || undefined;
 
   if (role !== "parent") {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     return NextResponse.json(
       { error: "This account is not registered as a parent." },
       { status: 403 }
@@ -347,11 +347,20 @@ async function handleParentLogin(body: Record<string, unknown>) {
   }
 
   // ─── Fetch children for this parent ───
-  const { data: children } = await admin
+  const { data: everyChild } = await admin
     .from("students")
-    .select("id, first_name, last_name, admission_number, class_id, school_id")
+    .select("id, first_name, last_name, admission_number, class_id, school_id, school:schools(status)")
     .or(`parent_user_id.eq.${user.id},parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`)
     .eq("status", "active");
+
+  const children = (everyChild ?? []).filter((c) => !isSchoolClosed((c as unknown as { school: { status: string | null } | null }).school));
+  if (everyChild?.length && children.length === 0) {
+    await supabase.auth.signOut({ scope: "local" });
+    return NextResponse.json(
+      { error: "Your child's school is suspended on Skuulr. Please contact the school." },
+      { status: 403 }
+    );
+  }
 
   // ─── Fetch school info from first child's school ───
   let schoolName: string | null = null;
