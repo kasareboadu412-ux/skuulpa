@@ -15,6 +15,7 @@ import {
   FileBarChart,
   MessageSquare,
   Inbox,
+  KeyRound,
   Settings,
   Bell,
   ChevronDown,
@@ -36,6 +37,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@radix-ui/react-dropdown-menu";
+import { ChangePasswordDialog } from "@/components/change-password";
 import { useUnread } from "@/lib/use-unread";
 import { toast } from "sonner";
 
@@ -92,6 +94,7 @@ export default function DashboardLayout({
     initials: "AD",
   });
   const [loggingOut, setLoggingOut] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const [role, setRole] = useState<string | null>(null);
   const unread = useUnread(role && role !== "accountant" ? "/api/messages" : null);
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
@@ -265,7 +268,7 @@ export default function DashboardLayout({
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="flex items-center gap-2 px-2 h-9 rounded-full hover:bg-gray-100 cursor-pointer">
+              <Button aria-label={`Account menu, ${profile.userName}`} variant="ghost" className="flex items-center gap-2 px-2 h-9 rounded-full hover:bg-gray-100 cursor-pointer">
                 <div className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white flex-shrink-0"
                   style={{ background: "hsl(150 80% 24%)" }}>
                   {profile.initials}
@@ -288,6 +291,13 @@ export default function DashboardLayout({
                 <Settings className="h-4 w-4 text-gray-400" />
                 Settings
               </DropdownMenuItem>
+              <DropdownMenuItem
+                className="flex items-center gap-2.5 px-2.5 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg cursor-pointer outline-none"
+                onSelect={() => setChangingPassword(true)}
+              >
+                <KeyRound className="h-4 w-4 text-gray-400" />
+                Change password
+              </DropdownMenuItem>
               <DropdownMenuSeparator className="my-1 h-px bg-gray-100" />
               <DropdownMenuItem
                 className="flex items-center gap-2.5 px-2.5 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg cursor-pointer outline-none"
@@ -300,6 +310,8 @@ export default function DashboardLayout({
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
+
+        {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
 
         {/* Trial / expiry banner */}
         {billing && (billing.expired || (billing.is_trial && (billing.days_left ?? 99) <= 7)) && (

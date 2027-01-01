@@ -2,7 +2,7 @@
 
 Tested on 1 January 2027 with the production build against a local Supabase (Postgres 17) holding only `qa-bot-*` data. The live database, Paystack, SMS and email were not used.
 
-**Result: all 146 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
+**Result: all 148 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
 
 ## Do this first: the live database may be open to anyone
 
@@ -146,7 +146,7 @@ All four migrations can be run more than once (tested). To undo: `00011`, `00013
 
 Those marked * were also seen while running the app.
 
-- Staff can't change their own password. They keep the temporary one until it is reset again.
+- There is no "forgot password" email: an admin resets staff, the super admin resets owners. The super admin can't change their own password in the app.
 - Reports → **Download** only says "coming soon".*
 - Payroll totals are cut off ("GH…") on a phone.*
 - The super admin bell always shows "2".*
@@ -326,4 +326,4 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `terms` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `terms` | POST | – | – | – | – | ✓ | ✓ | – |
 
-Not in the table: `auth/login`, `auth/register`, `auth/logout` (public), `paystack/webhook` (signature), `paystack/initialize` (owner only), `super-admin/bootstrap` (secret).
+Not in the table: `auth/login`, `auth/register`, `auth/logout` (public), `auth/password` (any school staff, tested in `change-password.spec.ts`), `paystack/webhook` (signature), `paystack/initialize` (owner only), `super-admin/bootstrap` (secret).

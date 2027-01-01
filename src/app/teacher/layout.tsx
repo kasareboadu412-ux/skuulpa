@@ -17,6 +17,7 @@ import {
   X,
   ChevronLeft,
   LogOut,
+  KeyRound,
   User,
   Wallet,
   MessageSquare,
@@ -24,6 +25,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { ChangePasswordDialog } from "@/components/change-password";
 import { useUnread } from "@/lib/use-unread";
 import { clockWithGps, onClockChange, type TodayClock } from "@/lib/gps-clock";
 
@@ -48,6 +50,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   const [teacherName, setTeacherName] = useState<string>("");
   const [classAssignments, setClassAssignments] = useState<string[]>([]);
   const [today, setToday] = useState<TodayClock | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
   const [clocking, setClocking] = useState(false);
   const clockedIn = !!today?.clock_in_time && !today?.clock_out_time;
   const clockedOut = !!today?.clock_out_time;
@@ -193,6 +196,13 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
           {/* Sidebar footer */}
           <div className="px-3 py-4 border-t border-gray-200">
             <button
+              onClick={() => { setSidebarOpen(false); setChangingPassword(true); }}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 w-full"
+            >
+              <KeyRound className="h-5 w-5" />
+              Change Password
+            </button>
+            <button
               onClick={async () => {
                 try {
                   await fetch("/api/auth/logout", { method: "POST" });
@@ -210,6 +220,8 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
           </div>
         </div>
       </aside>
+
+      {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
 
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0">
