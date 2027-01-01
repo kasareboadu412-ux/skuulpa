@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Card,
   CardContent,
@@ -289,7 +289,7 @@ function FeeStructureModal({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>{editFee ? "Edit Fee Structure" : "Create Fee Structure"}</CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}>
               <X className="h-4 w-4" />
             </Button>
           </div>
@@ -325,7 +325,7 @@ function FeeStructureModal({
               <SelectContent>
                 <SelectItem value="termly">Termly</SelectItem>
                 <SelectItem value="monthly">Monthly</SelectItem>
-                <SelectItem value="once">One-time</SelectItem>
+                <SelectItem value="custom">One-time</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -436,6 +436,7 @@ function PaymentDialog({
   const [paymentDate, setPaymentDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
   const [saving, setSaving] = useState(false);
   const [recorded, setRecorded] = useState<RecordedReceipt | null>(null);
+  const sentPayment = useRef<{ content: string; key: string } | null>(null);
   const [schoolInfo, setSchoolInfo] = useState<{ name: string; phone: string | null; email: string | null } | null>(null);
 
   useEffect(() => {
@@ -443,6 +444,7 @@ function PaymentDialog({
       setSearch(""); setResults([]); setSelected(null); setAssignments([]);
       setAssignmentId(""); setAmount(""); setMethod("momomtn"); setReference("");
       setPaymentDate(new Date().toISOString().split("T")[0]); setRecorded(null);
+      sentPayment.current = null;
     }
   }, [open]);
 
@@ -512,6 +514,13 @@ function PaymentDialog({
         if (method.startsWith("momo")) body.momo_reference = reference;
         else body.transaction_id = reference;
       }
+      // Same payment pressed or sent again = same key, so the server records it
+      // once. Any change to the form makes it a new payment.
+      const content = JSON.stringify(body);
+      if (sentPayment.current?.content !== content) {
+        sentPayment.current = { content, key: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      }
+      body.idempotency_key = sentPayment.current.key;
 
       const res = await fetch("/api/fees/payments", {
         method: "POST",
@@ -565,7 +574,7 @@ function PaymentDialog({
               <Smartphone className="h-5 w-5" />
               Record Payment
             </CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}>
               <X className="h-4 w-4" />
             </Button>
           </div>
@@ -998,7 +1007,7 @@ export default function FeesPage() {
           <h1 className="text-2xl font-bold text-gray-900">Fee Management</h1>
           <p className="text-sm text-gray-500 mt-1">Manage fee structures, assign fees, and track payments</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button onClick={() => { setEditFee(null); setShowFeeModal(true); }}>
             <Plus className="h-4 w-4 mr-1" />
             Add Fee Structure
@@ -1024,7 +1033,7 @@ export default function FeesPage() {
         <LateFeesDialog onClose={() => setShowLateFees(false)} onCharged={() => void loadAll()} />
       )}
 
-      <div className="flex gap-1 rounded-lg bg-gray-100 p-1 w-fit">
+      <div className="flex gap-1 rounded-lg bg-gray-100 p-1 w-fit max-w-full overflow-x-auto whitespace-nowrap">
         {[
           { key: "structures", label: "Fee Structures" },
           { key: "assign", label: "Assign" },
@@ -1078,10 +1087,10 @@ export default function FeesPage() {
                       </td>
                       <td className="py-3">
                         <div className="flex gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => { setEditFee(fs); setShowFeeModal(true); }}>
+                          <Button aria-label="Edit" variant="ghost" size="icon" onClick={() => { setEditFee(fs); setShowFeeModal(true); }}>
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="text-red-500" onClick={() => handleDelete(fs.id)}>
+                          <Button aria-label="Delete" variant="ghost" size="icon" className="text-red-500" onClick={() => handleDelete(fs.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>

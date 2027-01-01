@@ -185,7 +185,7 @@ export default function AdmissionsPage() {
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
           <Input placeholder="Search applications..." className="pl-10" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {["all", "pending", "accepted", "waitlisted", "rejected"].map((f) => (
             <button
               key={f}

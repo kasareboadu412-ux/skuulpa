@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomInt } from "crypto";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireSchoolAdmin, resolveRole } from "@/lib/auth-guard";
+import { isStaffLoginOf, requireSchoolAdmin, resolveRole } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -44,6 +44,9 @@ export async function POST(
 
     const { data: authUser } = await db.auth.admin.getUserById(row.user_id);
     if (!authUser?.user) return NextResponse.json({ error: "Login account not found" }, { status: 404 });
+    if (!isStaffLoginOf(authUser.user, schoolId)) {
+      return NextResponse.json({ error: "This login doesn't belong to your school's staff." }, { status: 403 });
+    }
     if (resolveRole(authUser.user) === "proprietor" && row.user_id !== userId) {
       return NextResponse.json({ error: "Only the school owner can reset the owner's password." }, { status: 403 });
     }

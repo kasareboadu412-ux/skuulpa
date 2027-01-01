@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceClient } from "@/lib/supabase-server";
-import { requireSchoolAdmin, resolveRole } from "@/lib/auth-guard";
+import { isStaffLoginOf, requireSchoolAdmin, resolveRole } from "@/lib/auth-guard";
 import { checkTeacherLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
@@ -123,6 +123,9 @@ export async function PATCH(
     if (newRole && row.user_id) {
       const { data: authUser } = await db.auth.admin.getUserById(row.user_id);
       const u = authUser?.user;
+      if (!u || !isStaffLoginOf(u, schoolId)) {
+        return NextResponse.json({ error: "This login doesn't belong to your school's staff." }, { status: 403 });
+      }
       const { error } = await db.auth.admin.updateUserById(row.user_id, {
         app_metadata: { ...(u?.app_metadata ?? {}), role: newRole, school_id: schoolId },
         user_metadata: { ...(u?.user_metadata ?? {}), role: newRole, school_id: schoolId },

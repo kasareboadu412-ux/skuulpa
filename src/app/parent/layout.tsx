@@ -165,6 +165,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
             )}
 
             <Button
+              aria-label="Sign out"
               variant="ghost"
               size="icon"
               className="h-8 w-8"

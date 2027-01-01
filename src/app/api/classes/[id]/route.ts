@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireSchoolAdmin } from "@/lib/auth-guard";
+import { checkSchoolRefs } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const patch: Record<string, unknown> = { ...body };
     for (const k of ["school_id", "id", "created_at"]) delete patch[k];
@@ -25,12 +26,15 @@ export async function PATCH(
       if (!t) return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
     }
 
+    const refError = await checkSchoolRefs(schoolId, { academic_year_id: patch.academic_year_id });
+    if (refError) return NextResponse.json({ error: refError }, { status: 404 });
+
     const { data, error } = await supabase
       .from("classes")
       .update(patch)
       .eq("id", id)
       .eq("school_id", schoolId)
-      .select("*, academic_year:academic_years(*), teacher:teachers(*), students(count)")
+      .select("*, academic_year:academic_years(*), teacher:teachers(id, first_name, last_name), students(count)")
       .single();
 
     if (error || !data) {
@@ -52,7 +56,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { count: studentCount } = await supabase
       .from("students")
@@ -67,13 +71,15 @@ export async function DELETE(
       );
     }
 
-    const { error } = await supabase
+    const { data: deleted, error } = await supabase
       .from("classes")
       .delete()
       .eq("id", id)
-      .eq("school_id", schoolId);
+      .eq("school_id", schoolId)
+      .select("id");
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (!deleted?.length) return NextResponse.json({ error: "Class not found" }, { status: 404 });
     return NextResponse.json({ data: { id } });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

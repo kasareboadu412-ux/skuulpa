@@ -531,6 +531,7 @@ export default function SuperAdminSchools() {
               size="icon"
               onClick={loadSchools}
               disabled={loading}
+              aria-label="Refresh"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </Button>

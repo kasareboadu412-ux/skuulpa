@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { isSchoolAdmin, requireStaff } from "@/lib/auth-guard";
+import { canWorkWithClass } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const student_id = searchParams.get("student_id");
     const teacher_id = searchParams.get("teacher_id");
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { student_id } = body;
 
@@ -58,12 +59,16 @@ export async function POST(request: NextRequest) {
     // Verify student belongs to this school
     const { data: student } = await supabase
       .from("students")
-      .select("id")
+      .select("id, class_id")
       .eq("id", student_id)
       .eq("school_id", schoolId)
       .maybeSingle();
 
     if (!student) return NextResponse.json({ error: "Student not found" }, { status: 404 });
+    const studentClass = (student as { class_id: string | null }).class_id;
+    if (!studentClass ? !isSchoolAdmin(auth.role) : !(await canWorkWithClass(auth, studentClass))) {
+      return NextResponse.json({ error: "You can only do this for pupils you teach" }, { status: 403 });
+    }
 
     const TYPES = ["star", "warning", "incident"];
     if (!TYPES.includes(body.type)) {

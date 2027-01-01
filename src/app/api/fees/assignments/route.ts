@@ -1,18 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAll } from "@/lib/fetch-all";
 import { findYoungerSiblings, getFeeSettings, withSiblingDiscount } from "@/lib/fee-discounts";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { requireStaff, requireFinance } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinance } from "@/lib/auth-guard";
+import { phoneVariants } from "@/lib/parent-account";
+import { checkSchoolRefs } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const student_id = searchParams.get("student_id");
     const term_id = searchParams.get("term_id");
@@ -58,7 +60,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
 
     if (body.bulk) {
@@ -80,6 +82,9 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
 
       if (!classRow) return NextResponse.json({ error: "Class not found" }, { status: 404 });
+
+      const termError = await checkSchoolRefs(schoolId, { term_id });
+      if (termError) return NextResponse.json({ error: termError }, { status: 404 });
 
       // Verify fee structure belongs to this school
       const { data: feeStructure } = await supabase
@@ -156,6 +161,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "student_id and fee_structure_id are required" }, { status: 400 });
     }
 
+    const termError = await checkSchoolRefs(schoolId, { term_id });
+    if (termError) return NextResponse.json({ error: termError }, { status: 404 });
+    const isShare = (v: unknown, max: number) => !v || (Number(v) > 0 && Number(v) <= max);
+    if (!isShare(sibling_discount_pct, 100) || !isShare(pro_rated_days, 400)) {
+      return NextResponse.json({ error: "Invalid discount or number of days" }, { status: 400 });
+    }
+
     // Verify student belongs to this school
     const { data: student } = await supabase
       .from("students")
@@ -178,13 +190,16 @@ export async function POST(request: NextRequest) {
     let amountAfterDiscount = feeStructure.amount;
 
     if (sibling_discount_pct && sibling_discount_pct > 0) {
-      const phoneFilter = [student.parent_primary_phone];
-      if (student.parent_secondary_phone) phoneFilter.push(student.parent_secondary_phone);
+      const phones = [student.parent_primary_phone, student.parent_secondary_phone]
+        .filter((p): p is string => !!p)
+        .flatMap(phoneVariants)
+        .map((p) => `"${p}"`)
+        .join(",");
 
       const { data: siblings } = await supabase
         .from("students")
         .select("id")
-        .or(phoneFilter.map((p) => `parent_primary_phone.eq.${p},parent_secondary_phone.eq.${p}`).join(","))
+        .or(`parent_primary_phone.in.(${phones}),parent_secondary_phone.in.(${phones})`)
         .eq("school_id", schoolId)
         .neq("id", student_id);
 

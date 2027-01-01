@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
 import { getServiceClient } from "@/lib/supabase-server";
+import { forbidUnlessAdmin, requireStaffModule } from "@/lib/auth-guard";
 import { ensureParentAccount } from "@/lib/parent-account";
 import { applyCurrentTermClassFees } from "@/lib/apply-fees";
 import { generateAdmissionNumber } from "@/lib/admission";
@@ -15,7 +14,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status");
     const applied_class_id = searchParams.get("applied_class_id");
@@ -114,10 +113,12 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   const auth = await requireStaffModule("admissions");
   if (auth instanceof NextResponse) return auth;
+  const notAdmin = forbidUnlessAdmin(auth);
+  if (notAdmin) return notAdmin;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { id, status, notes } = body;
 

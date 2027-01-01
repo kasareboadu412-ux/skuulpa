@@ -238,6 +238,7 @@ export default function DashboardLayout({
             variant="ghost"
             size="icon"
             className="lg:hidden h-9 w-9"
+            aria-label={sidebarOpen ? "Close menu" : "Open menu"}
             onClick={() => setSidebarOpen(!sidebarOpen)}
           >
             {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}

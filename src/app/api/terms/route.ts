@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, requireSchoolAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const academic_year_id = searchParams.get("academic_year_id");
 
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { academic_year_id, name, start_date, end_date, is_current } = body;
 

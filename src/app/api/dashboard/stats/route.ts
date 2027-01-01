@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAll } from "@/lib/fetch-all";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinance } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const term_id = searchParams.get("term_id");
     const today = new Date().toISOString().split("T")[0];

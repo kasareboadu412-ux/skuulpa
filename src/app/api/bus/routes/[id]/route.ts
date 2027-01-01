@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, forbidUnlessAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -19,7 +19,7 @@ export async function PATCH(
     const body = await request.json();
     const patch: Record<string, unknown> = {};
     for (const k of ["name", "zones", "is_active"]) if (body[k] !== undefined) patch[k] = body[k];
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data, error } = await supabase
       .from("bus_routes")
@@ -50,7 +50,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { count: subCount } = await supabase
       .from("bus_subscriptions")

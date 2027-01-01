@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { isFinanceStaff, requireSchoolAdmin, requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
 import { ensureParentAccount, normalizeParentPhone } from "@/lib/parent-account";
 import { checkStudentLimit } from "@/lib/plan-limits";
 
@@ -22,7 +22,7 @@ export async function GET(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data: student, error } = await supabase
       .from("students")
@@ -36,10 +36,12 @@ export async function GET(
     }
 
     const [feeAssignments, attendance, grades] = await Promise.all([
-      supabase
-        .from("fee_assignments")
-        .select("*, fee_structure:fee_structures(*), term:terms(*), fee_payments(*)")
-        .eq("student_id", id),
+      isFinanceStaff(auth.role)
+        ? supabase
+            .from("fee_assignments")
+            .select("*, fee_structure:fee_structures(*), term:terms(*), fee_payments(*)")
+            .eq("student_id", id)
+        : { data: [] },
       supabase
         .from("attendance_records")
         .select("*")
@@ -69,14 +71,14 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
     const { id } = await params;
     const body = await request.json();
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     // Verify the student belongs to this school
     const { data: existing } = await supabase
@@ -151,7 +153,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data, error } = await supabase
       .from("students")

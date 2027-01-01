@@ -97,7 +97,7 @@ function StaffConfigCard({
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           {open ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
-          <Button variant="ghost" size="icon" onClick={(e) => { e.stopPropagation(); onRemove(); }}
+          <Button aria-label="Delete" variant="ghost" size="icon" onClick={(e) => { e.stopPropagation(); onRemove(); }}
             className="text-red-500 hover:text-red-700 h-7 w-7">
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
@@ -184,7 +184,7 @@ function StaffConfigCard({
                       onChange={(e) => updateDeduction(d.id, { value: parseFloat(e.target.value) || 0 })}
                       className="w-24 h-8 text-sm"
                       placeholder={d.type === "percent" ? "%" : "GH₵"} />
-                    <Button variant="ghost" size="icon" onClick={() => removeDeduction(d.id)}
+                    <Button aria-label="Remove" variant="ghost" size="icon" onClick={() => removeDeduction(d.id)}
                       className="h-8 w-8 text-red-500 flex-shrink-0">
                       <X className="h-3.5 w-3.5" />
                     </Button>
@@ -388,9 +388,9 @@ export default function PayrollPage() {
       {/* ── SETUP TAB ── */}
       {tab === "setup" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
             <p className="text-sm text-gray-600">Configure each staff member's salary and deductions. SSNIT and PAYE are computed automatically.</p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={addStaff}>
                 <Plus className="h-4 w-4 mr-1" /> Add Staff
               </Button>

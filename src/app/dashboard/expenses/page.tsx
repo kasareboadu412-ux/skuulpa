@@ -372,7 +372,7 @@ export default function AccountingPage() {
                     <TableCell>{e.description}</TableCell>
                     <TableCell className="text-right font-medium">{formatCurrency(e.amount)}</TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" disabled={deleting === e.id} onClick={() => handleDeleteExpense(e.id)}>
+                      <Button aria-label="Delete" variant="ghost" size="icon" disabled={deleting === e.id} onClick={() => handleDeleteExpense(e.id)}>
                         <Trash2 className="h-4 w-4 text-red-600" />
                       </Button>
                     </TableCell>

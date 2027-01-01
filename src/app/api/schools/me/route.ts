@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff, isSchoolAdmin } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireStaff } from "@/lib/auth-guard";
+import { hideSchoolSecrets } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -10,7 +11,7 @@ export async function GET() {
   const { schoolId, role } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { data, error } = await supabase
       .from("schools")
       .select("*")
@@ -19,14 +20,7 @@ export async function GET() {
 
     if (error || !data) return NextResponse.json({ error: "School not found" }, { status: 404 });
 
-    // Secrets and payroll stay with school admins.
-    if (!isSchoolAdmin(role)) {
-      const settings = { ...((data.settings as Record<string, unknown> | null) ?? {}) };
-      delete settings.arkesel_api_key;
-      delete settings.payroll_staff;
-      return NextResponse.json({ data: { ...data, settings } });
-    }
-    return NextResponse.json({ data });
+    return NextResponse.json({ data: hideSchoolSecrets(data, role) });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

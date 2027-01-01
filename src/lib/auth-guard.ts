@@ -30,16 +30,24 @@ type AuthUserLike = {
 /**
  * Resolve a user's role.
  *
- * `app_metadata` can only be written with the service-role key, so it is the
- * trusted source. `user_metadata` is writable by the user themselves
- * (supabase.auth.updateUser({ data })) and is only used as a fallback for
- * accounts created before roles were mirrored into app_metadata.
+ * Only `app_metadata` counts: it can be written with the service-role key
+ * alone. `user_metadata` is chosen by whoever signs up (and editable by the
+ * user later), so it must never decide what someone may do. Migration 00007
+ * copied the role across for accounts older than that split.
  */
 export function resolveRole(user: AuthUserLike): string {
-  const appRole = user.app_metadata?.role;
-  if (typeof appRole === "string" && appRole) return appRole;
-  const metaRole = user.user_metadata?.role;
-  return typeof metaRole === "string" ? metaRole : "";
+  const role = user.app_metadata?.role;
+  return typeof role === "string" ? role : "";
+}
+
+/**
+ * Whether a login account is one of this school's staff accounts. Check this
+ * before changing a login through its `teachers` row: the row alone must not
+ * be enough to take over an account of another school, or a parent's.
+ */
+export function isStaffLoginOf(user: AuthUserLike, schoolId: string): boolean {
+  const accountSchool = user.app_metadata?.school_id;
+  return STAFF_ROLES.has(resolveRole(user)) && (!accountSchool || accountSchool === schoolId);
 }
 
 /**
@@ -173,6 +181,14 @@ export async function requireStaffModule(
   return auth;
 }
 
+/** requireStaffModule for the school's money: owners, admins and accountants. */
+export async function requireFinanceModule(
+  moduleKey: ModuleKey
+): Promise<StaffAuthContext | NextResponse> {
+  const auth = await requireFinance();
+  return auth instanceof NextResponse ? auth : requireStaffModule(moduleKey);
+}
+
 /**
  * Require an authenticated parent user.
  * Returns context with their phone number, or a 401/403 Response.
@@ -192,7 +208,8 @@ export async function requireParent(): Promise<ParentAuthContext | NextResponse>
   }
 
   const fromEmail = user.email?.match(PARENT_EMAIL_RE)?.[1] ?? null;
-  const parentPhone = (fromEmail || user.phone || "").replace(/\s+/g, "");
+  // Used inside PostgREST filters: drop anything that could end the value.
+  const parentPhone = (fromEmail || user.phone || "").replace(/[\s,()"\\]+/g, "");
   if (!parentPhone) {
     return NextResponse.json({ error: "No phone number associated with account" }, { status: 400 });
   }

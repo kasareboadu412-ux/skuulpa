@@ -1,18 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinanceModule } from "@/lib/auth-guard";
+import { parseAmount } from "@/lib/money";
 
 export const runtime = "nodejs";
 
 const VALID_CATEGORIES = ["salary", "supplies", "utilities", "maintenance", "transport", "other"] as const;
 
 export async function GET(request: NextRequest) {
-  const auth = await requireStaffModule("accounting");
+  const auth = await requireFinanceModule("accounting");
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const category = searchParams.get("category");
     const date_from = searchParams.get("date_from");
@@ -56,16 +57,17 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireStaffModule("accounting");
+  const auth = await requireFinanceModule("accounting");
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
-    const { category, amount, description, date, receipt_url } = body;
+    const { category, description, date, receipt_url } = body;
 
-    if (!amount) return NextResponse.json({ error: "amount is required" }, { status: 400 });
+    const amount = parseAmount(body.amount);
+    if (amount === null) return NextResponse.json({ error: "Enter an amount greater than zero" }, { status: 400 });
 
     const resolvedCategory = category ?? "other";
     if (!VALID_CATEGORIES.includes(resolvedCategory as typeof VALID_CATEGORIES[number])) {

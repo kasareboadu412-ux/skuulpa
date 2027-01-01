@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
+import { canWorkWithClass } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const scheme_id = searchParams.get("scheme_id");
     const class_id = searchParams.get("class_id");
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
   const { schoolId, userId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { scheme_of_work_id, date, topic, content } = body;
 
@@ -69,12 +70,15 @@ export async function POST(request: NextRequest) {
     // Verify the scheme belongs to this school.
     const { data: scheme } = await supabase
       .from("schemes_of_work")
-      .select("id, class:classes!inner(school_id)")
+      .select("id, class_id, class:classes!inner(school_id)")
       .eq("id", scheme_of_work_id)
       .eq("class.school_id", schoolId)
       .maybeSingle();
 
     if (!scheme) return NextResponse.json({ error: "Scheme not found" }, { status: 404 });
+    if (!(await canWorkWithClass(auth, (scheme as unknown as { class_id: string }).class_id))) {
+      return NextResponse.json({ error: "You can only do this for classes you teach" }, { status: 403 });
+    }
 
     // teacher_id holds teachers.id everywhere else (homework, schemes…), not
     // the auth user id.

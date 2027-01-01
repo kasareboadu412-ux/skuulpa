@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 
+import { isReservedEmail } from "@/lib/reserved-emails";
+
 export const runtime = "nodejs";
 
 /**
@@ -40,6 +42,10 @@ export async function POST(request: NextRequest) {
 
     const sbAdmin = getServiceClient();
     const supabase = await createSupabaseServerClient();
+
+    if (await isReservedEmail(emailStr)) {
+      return NextResponse.json({ error: "This email address can't be used to register a school." }, { status: 403 });
+    }
 
     // Check if email already registered
     const { data: existingTeacher } = await sbAdmin
@@ -84,33 +90,30 @@ export async function POST(request: NextRequest) {
         .join("")
         .toUpperCase()
         .slice(0, 5) || "SCH";
-      let shortCode = baseCode;
-      for (let n = 2; n < 1000; n++) {
-        const { data: clash } = await sbAdmin
+      const insertSchool = (shortCode: string) =>
+        sbAdmin
           .from("schools")
-          .select("id")
-          .eq("short_code", shortCode)
-          .maybeSingle();
-        if (!clash) break;
-        shortCode = `${baseCode}${n}`;
-      }
+          .insert({
+            name: schoolNameStr,
+            short_code: shortCode,
+            email: emailStr,
+            phone: phoneStr,
+            subscription_plan: "free",
+            settings: {
+              timezone: "Africa/Accra",
+              currency: "GHS",
+              date_format: "DD/MM/YYYY",
+              academic_year_start_month: 9,
+            },
+          })
+          .select("id, name, short_code");
 
-      const { data: schoolResult, error: schoolError } = await sbAdmin
-        .from("schools")
-        .insert({
-          name: schoolNameStr,
-          short_code: shortCode,
-          email: emailStr,
-          phone: phoneStr,
-          subscription_plan: "free",
-          settings: {
-            timezone: "Africa/Accra",
-            currency: "GHS",
-            date_format: "DD/MM/YYYY",
-            academic_year_start_month: 9,
-          },
-        })
-        .select("id, name, short_code");
+      // The insert itself settles who gets a code: looking first and inserting
+      // afterwards fails when two schools with the same initials register together.
+      let { data: schoolResult, error: schoolError } = await insertSchool(baseCode);
+      for (let n = 2; n < 1000 && schoolError?.code === "23505"; n++) {
+        ({ data: schoolResult, error: schoolError } = await insertSchool(`${baseCode}${n}`));
+      }
 
       if (schoolError || !schoolResult || schoolResult.length === 0) {
         await sbAdmin.auth.admin.deleteUser(authUserId);
@@ -151,7 +154,11 @@ export async function POST(request: NextRequest) {
       }
 
       // Create academic year and default terms
-      const year = new Date().getFullYear();
+      // The school year runs September to August: until September, today is in
+      // the year that started last calendar year.
+      const now = new Date();
+      const today = now.toISOString().slice(0, 10);
+      const year = now.getUTCMonth() >= 8 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
       const { data: yearData } = await sbAdmin
         .from("academic_years")
         .insert({
@@ -166,17 +173,19 @@ export async function POST(request: NextRequest) {
 
       if (yearData) {
         const terms = [
-          { name: "1st Term", start: `${year}-09-01`, end: `${year}-12-20`, current: true },
-          { name: "2nd Term", start: `${year + 1}-01-08`, end: `${year + 1}-04-11`, current: false },
-          { name: "3rd Term", start: `${year + 1}-04-22`, end: `${year + 1}-08-01`, current: false },
+          { name: "1st Term", start: `${year}-09-01`, end: `${year}-12-20` },
+          { name: "2nd Term", start: `${year + 1}-01-08`, end: `${year + 1}-04-11` },
+          { name: "3rd Term", start: `${year + 1}-04-22`, end: `${year + 1}-08-01` },
         ];
+        // Current = the term we are in, or the next one when on holiday.
+        const current = terms.find((t) => today <= t.end) ?? terms[2];
         for (const term of terms) {
           await sbAdmin.from("terms").insert({
             academic_year_id: yearData.id,
             name: term.name,
             start_date: term.start,
             end_date: term.end,
-            is_current: term.current,
+            is_current: term === current,
           });
         }
       }

@@ -1,6 +1,15 @@
 import { isSchoolAdmin } from "./auth-guard";
 import { getServiceClient } from "./supabase-server";
 
+/** A school row without what only its admins may see: SMS key and payroll. */
+export function hideSchoolSecrets<T extends { settings?: unknown }>(school: T, role: string): T {
+  if (isSchoolAdmin(role)) return school;
+  const settings = { ...((school.settings as Record<string, unknown> | null) ?? {}) };
+  delete settings.arkesel_api_key;
+  delete settings.payroll_staff;
+  return { ...school, settings };
+}
+
 /** The signed-in staff member's teachers.id in this school (earliest row). */
 export async function myTeacherId(userId: string, schoolId: string): Promise<string | null> {
   const { data } = await getServiceClient()
@@ -20,7 +29,7 @@ export async function myTeacherId(userId: string, schoolId: string): Promise<str
  */
 export async function checkSchoolRefs(
   schoolId: string,
-  refs: { subject_id?: unknown; term_id?: unknown }
+  refs: { subject_id?: unknown; term_id?: unknown; academic_year_id?: unknown }
 ): Promise<string | null> {
   const db = getServiceClient();
   if (refs.subject_id) {
@@ -36,6 +45,11 @@ export async function checkSchoolRefs(
       .eq("academic_year.school_id", schoolId)
       .maybeSingle();
     if (!data) return "Term not found";
+  }
+  if (refs.academic_year_id) {
+    const { data } = await db
+      .from("academic_years").select("id").eq("id", String(refs.academic_year_id)).eq("school_id", schoolId).maybeSingle();
+    if (!data) return "Academic year not found";
   }
   return null;
 }

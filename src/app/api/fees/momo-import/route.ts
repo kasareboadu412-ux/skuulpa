@@ -37,13 +37,18 @@ export async function POST(request: NextRequest) {
     const txIds = [...new Set(items.map((i) => String(i.transaction_id ?? "").trim()).filter(Boolean))];
     const recorded = new Set<string>();
     for (let i = 0; i < txIds.length; i += 200) {
-      const { data: hits } = await db
-        .from("fee_payments")
-        .select("transaction_id, student:students!inner(school_id)")
-        .in("transaction_id", txIds.slice(i, i + 200))
-        .eq("student.school_id", schoolId)
-        .neq("status", "failed");
-      for (const h of (hits ?? []) as Array<{ transaction_id: string }>) recorded.add(h.transaction_id);
+      // Payments typed in by hand keep the MoMo ID in momo_reference.
+      for (const column of ["transaction_id", "momo_reference"] as const) {
+        const { data: hits, error: hitError } = await db
+          .from("fee_payments")
+          .select("transaction_id, momo_reference, student:students!inner(school_id)")
+          .in(column, txIds.slice(i, i + 200))
+          .eq("student.school_id", schoolId)
+          .neq("status", "failed");
+        // Not knowing what is recorded already, recording more could double it.
+        if (hitError) return NextResponse.json({ error: "Couldn't check for payments already recorded" }, { status: 500 });
+        for (const h of (hits ?? []) as unknown as Array<Record<typeof column, string>>) recorded.add(h[column]);
+      }
     }
 
     const errors: Array<{ row: number; error: string }> = [];

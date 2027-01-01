@@ -51,13 +51,19 @@ export async function POST(request: NextRequest) {
     }
 
     const db = getServiceClient();
+    // Any database error must reach Paystack as a 500, so that it delivers the
+    // event again. Answering 200 would lose a payment the school has made.
+    const must = <T extends { error: { message: string } | null }>(step: string, r: T): T => {
+      if (r.error) throw new Error(`${step}: ${r.error.message}`);
+      return r;
+    };
 
     // Fetch plan to get its code.
-    const { data: plan } = await db
+    const { data: plan } = must("load plan", await db
       .from("subscription_plans")
       .select("id, code, price_monthly, price_yearly")
       .eq("id", plan_id)
-      .maybeSingle();
+      .maybeSingle());
 
     if (!plan) {
       console.error("Paystack webhook: plan not found", plan_id);
@@ -77,12 +83,12 @@ export async function POST(request: NextRequest) {
 
     // Paystack retries webhooks: process each transaction reference once.
     if (reference) {
-      const { data: seen } = await db
+      const { data: seen } = must("check invoice", await db
         .from("invoices")
         .select("id")
         .eq("momo_reference", String(reference))
-        .maybeSingle();
-      if (seen) return NextResponse.json({ received: true, duplicate: true });
+        .limit(1));
+      if (seen?.length) return NextResponse.json({ received: true, duplicate: true });
     }
 
     // Calculate period dates.
@@ -95,13 +101,13 @@ export async function POST(request: NextRequest) {
     }
 
     // Update (or create) the school's subscription.
-    const { data: existingSub } = await db
+    const { data: existingSub } = must("load subscription", await db
       .from("school_subscriptions")
       .select("id")
       .eq("school_id", school_id)
       .order("created_at", { ascending: false })
       .limit(1)
-      .maybeSingle();
+      .maybeSingle());
 
     const subData = {
       school_id,
@@ -115,20 +121,21 @@ export async function POST(request: NextRequest) {
     };
 
     if (existingSub?.id) {
-      await db.from("school_subscriptions").update(subData).eq("id", existingSub.id);
+      must("update subscription", await db.from("school_subscriptions").update(subData).eq("id", existingSub.id));
     } else {
-      await db.from("school_subscriptions").insert({ ...subData });
+      must("create subscription", await db.from("school_subscriptions").insert({ ...subData }));
     }
 
     // Mirror plan code on schools table for quick reads.
-    await db.from("schools").update({
+    must("update school", await db.from("schools").update({
       subscription_plan: planObj.code,
       status: "active",
-    }).eq("id", school_id);
+    }).eq("id", school_id));
 
-    // Record invoice.
-    const invoiceNum = `INV-${Date.now()}`;
-    await db.from("invoices").insert({
+    // Record invoice. This comes last: it is what marks the payment as handled,
+    // so if anything above fails, the next delivery does it all again.
+    const invoiceNum = `INV-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const invoice = await db.from("invoices").insert({
       school_id,
       subscription_id: existingSub?.id ?? null,
       amount: amount / 100, // convert pesewas back to GHS
@@ -140,6 +147,11 @@ export async function POST(request: NextRequest) {
       invoice_number: invoiceNum,
       momo_reference: reference ? String(reference) : null,
     });
+    if (invoice.error?.code === "23505") {
+      // Delivered twice at once; the other delivery wrote the invoice.
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    must("record invoice", invoice);
 
     console.log(`Paystack webhook: school ${school_id} upgraded to ${planObj.code}`);
     return NextResponse.json({ received: true });

@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff, requireFinance } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinance } from "@/lib/auth-guard";
 import { applyEarlyPaymentDiscount } from "@/lib/fee-deadlines";
+import { parseAmount } from "@/lib/money";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const student_id = searchParams.get("student_id");
     const status = searchParams.get("status");
@@ -58,17 +59,18 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
-    const { student_id, fee_assignment_id, amount_paid, payment_method, transaction_id, momo_reference, notes, status, payment_date } = body;
+    const { student_id, fee_assignment_id, payment_method, transaction_id, momo_reference, notes, status, payment_date } = body;
 
-    if (!student_id || !amount_paid) {
-      return NextResponse.json({ error: "student_id and amount_paid are required" }, { status: 400 });
+    if (!student_id) return NextResponse.json({ error: "student_id is required" }, { status: 400 });
+    const amount_paid = parseAmount(body.amount_paid);
+    if (amount_paid === null) {
+      return NextResponse.json({ error: "Enter a payment amount greater than zero" }, { status: 400 });
     }
-
-    if (Number(amount_paid) <= 0) {
-      return NextResponse.json({ error: "amount_paid must be greater than zero" }, { status: 400 });
-    }
+    // One key per payment on the screen: sending it again returns the payment
+    // already recorded instead of taking the money twice.
+    const idempotencyKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim().slice(0, 100) : "";
 
     // Must match the DB check constraint on fee_payments.payment_method.
     const ALLOWED_METHODS = ["momomtn", "momovc", "momo_at", "card", "cash", "bank"];
@@ -93,6 +95,46 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (!student) return NextResponse.json({ error: "Student not found" }, { status: 404 });
+
+    const findReplay = async () => {
+      if (!idempotencyKey) return null;
+      const { data: earlier } = await supabase
+        .from("fee_payments")
+        .select("*, student:students(*), fee_assignment:fee_assignments(*, fee_structure:fee_structures(*))")
+        .eq("student_id", student_id)
+        .eq("idempotency_key", idempotencyKey)
+        .maybeSingle();
+      if (!earlier) return null;
+      return Number(earlier.amount_paid) === amount_paid
+        ? NextResponse.json({ data: earlier, duplicate: true, early_payment_discount: 0 })
+        : NextResponse.json({ error: "This payment was already recorded with a different amount" }, { status: 409 });
+    };
+    const replay = await findReplay();
+    if (replay) return replay;
+
+    // A transaction reference stands for one sum of money. It may be split over
+    // several children or fees by hand, but not entered twice for the same one,
+    // nor again after the MoMo import has recorded all of it.
+    const refs = [transaction_id, momo_reference].map((r) => String(r ?? "").trim()).filter(Boolean);
+    for (const column of refs.length ? ["transaction_id", "momo_reference"] : []) {
+      const { data: same, error: refError } = await supabase
+        .from("fee_payments")
+        .select("student_id, fee_assignment_id, receipt_number, transaction_id, notes, student:students!inner(school_id)")
+        .in(column, refs)
+        .eq("student.school_id", schoolId)
+        .in("status", ["confirmed", "pending"]);
+      if (refError) return NextResponse.json({ error: "Failed to check the reference" }, { status: 400 });
+      const clash = (same ?? []).find((p) =>
+        (refs.includes(String(p.transaction_id)) && String(p.notes ?? "").startsWith("MoMo import")) ||
+        (p.student_id === student_id && (p.fee_assignment_id ?? null) === (fee_assignment_id || null))
+      );
+      if (clash) {
+        return NextResponse.json(
+          { error: `This transaction reference is already recorded (receipt ${clash.receipt_number ?? "—"})` },
+          { status: 409 }
+        );
+      }
+    }
 
     const receiptNumber = `RCP-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
@@ -134,6 +176,7 @@ export async function POST(request: NextRequest) {
         transaction_id: transaction_id || null,
         momo_reference: momo_reference || null,
         receipt_number: receiptNumber,
+        idempotency_key: idempotencyKey || null,
         status: resolvedStatus,
         payment_date: payment_date || new Date().toISOString(),
         verified_at: resolvedStatus === "confirmed" ? new Date().toISOString() : null,
@@ -142,6 +185,11 @@ export async function POST(request: NextRequest) {
       .select("*, student:students(*), fee_assignment:fee_assignments(*, fee_structure:fee_structures(*))")
       .single();
 
+    if (error?.code === "23505") {
+      // The same request arrived twice at once and the other one got in first.
+      const other = await findReplay();
+      if (other) return other;
+    }
     if (error) return NextResponse.json({ error: "Failed to record payment" }, { status: 400 });
 
     let earlyDiscount = 0;

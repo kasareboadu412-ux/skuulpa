@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { isSchoolAdmin, requireStaff } from "@/lib/auth-guard";
 import { canWorkWithClass } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
+
+const STATUSES = new Set(["present", "absent", "late", "excused", "permission_withdrawn", "left_without_permission"]);
+
+/** Why this register can't be saved, or null. Ghana is on UTC all year. */
+function registerError(date: unknown, statuses: unknown[]): string | null {
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return "Enter a valid date";
+  if (date > new Date().toISOString().slice(0, 10)) return "Attendance can't be taken for a future date";
+  const bad = statuses.find((s) => s !== undefined && s !== null && !STATUSES.has(String(s)));
+  return bad === undefined ? null : `"${String(bad)}" is not an attendance status`;
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireStaff();
@@ -11,7 +21,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const date = searchParams.get("date");
     const date_from = searchParams.get("date_from");
@@ -50,15 +60,18 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
 
     if (body.class_id && !body.student_id) {
-      const { class_id, date, records, recorded_by } = body;
+      const { class_id, date, records } = body;
 
       if (!class_id || !date) {
         return NextResponse.json({ error: "class_id and date are required for batch attendance" }, { status: 400 });
       }
+
+      const invalid = registerError(date, Array.isArray(records) ? records.map((r: { status?: unknown }) => r?.status) : []);
+      if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
 
       // Verify class belongs to this school
       const { data: classRow } = await supabase
@@ -94,7 +107,7 @@ export async function POST(request: NextRequest) {
         class_id,
         date,
         status: recordMap.get(student.id) ?? "present",
-        recorded_by: recorded_by ?? null,
+        recorded_by: auth.userId,
       }));
 
       const { data, error } = await supabase
@@ -106,11 +119,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ data, count: data?.length ?? 0 }, { status: 201 });
     }
 
-    const { student_id, class_id, date, status, recorded_by } = body;
+    const { student_id, date, status } = body;
 
     if (!student_id || !date) {
       return NextResponse.json({ error: "student_id and date are required" }, { status: 400 });
     }
+
+    const invalid = registerError(date, [status]);
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
 
     // Verify student belongs to this school
     const { data: student } = await supabase
@@ -129,7 +145,7 @@ export async function POST(request: NextRequest) {
     const { data, error } = await supabase
       .from("attendance_records")
       .upsert(
-        [{ student_id, class_id: studentClass ?? class_id ?? null, date, status: status ?? "present", recorded_by: recorded_by ?? null }],
+        [{ student_id, class_id: studentClass, date, status: status ?? "present", recorded_by: auth.userId }],
         { onConflict: "student_id, date", ignoreDuplicates: false }
       )
       .select("*, student:students(*), class:classes(*)")

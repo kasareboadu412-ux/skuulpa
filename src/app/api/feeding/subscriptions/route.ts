@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import {
   assignServiceFee,
@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const student_id = searchParams.get("student_id");
 
@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { student_id, feeding_plan_id, days_per_week, start_date, end_date } = body;
     const daysPerWeek = Number(days_per_week) > 0 ? Number(days_per_week) : 5;

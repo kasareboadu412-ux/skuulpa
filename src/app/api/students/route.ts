@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
-import { requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireSchoolAdmin, requireStaff, verifyClassBelongsToSchool } from "@/lib/auth-guard";
 import { checkStudentLimit } from "@/lib/plan-limits";
 
 const CREATE_FIELDS = [
@@ -20,11 +20,12 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const class_id = searchParams.get("class_id");
     const status = searchParams.get("status");
-    const search = searchParams.get("search");
+    // These characters have meaning inside a PostgREST filter.
+    const search = searchParams.get("search")?.replace(/[,()"\\]/g, " ").trim();
 
     let query = supabase
       .from("students")
@@ -48,12 +49,12 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const raw = await request.json();
 
     // Only accept known columns — never school_id, parent_user_id, status, etc.

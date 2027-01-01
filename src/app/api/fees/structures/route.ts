@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, requireFinance, verifyClassBelongsToSchool } from "@/lib/auth-guard";
 import { EARLY_DISCOUNT_NAME, LATE_FEE_NAME } from "@/lib/fee-deadlines";
+import { parseAmount } from "@/lib/money";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const class_id = searchParams.get("class_id");
     const category = searchParams.get("category");
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
 
     const fields: Record<string, unknown> = { ...body };
@@ -51,6 +52,10 @@ export async function POST(request: NextRequest) {
     if (fields.class_id && !(await verifyClassBelongsToSchool(String(fields.class_id), schoolId))) {
       return NextResponse.json({ error: "Class not found" }, { status: 404 });
     }
+
+    const amount = parseAmount(fields.amount, { allowZero: true });
+    if (amount === null) return NextResponse.json({ error: "Enter a valid amount, zero or more" }, { status: 400 });
+    fields.amount = amount;
 
     const { data, error } = await supabase
       .from("fee_structures")

@@ -391,6 +391,7 @@ function PlanFormDialog({
                 type="button"
                 onClick={addFeature}
                 disabled={!featureInput.trim()}
+                aria-label="Add feature"
               >
                 <Plus className="h-4 w-4" />
               </Button>
@@ -410,6 +411,7 @@ function PlanFormDialog({
                   <button
                     onClick={() => removeFeature(feature)}
                     className="ml-1 hover:text-red-500"
+                    aria-label="Remove feature"
                   >
                     <XCircle className="h-3 w-3" />
                   </button>
@@ -605,6 +607,7 @@ export default function SuperAdminPlans() {
                       #{plan.sort_order}
                     </span>
                     <Button
+                      aria-label="Edit"
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8"

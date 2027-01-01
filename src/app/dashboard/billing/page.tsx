@@ -164,6 +164,8 @@ function BillingContent() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {(data?.plans ?? []).map((plan) => {
           const isCurrent = plan.id === data?.current_plan_id;
+          // An expired plan must be payable again, not stuck on "Current Plan".
+          const canRenew = isCurrent && !!data && (data.expired || data.is_trial);
           const price = billing === "yearly" ? plan.price_yearly : plan.price_monthly;
           const modules = splitFeatures(plan.features).modules;
           const marketing = splitFeatures(plan.features).marketing;
@@ -212,7 +214,7 @@ function BillingContent() {
                 ))}
               </div>
 
-              {isCurrent ? (
+              {isCurrent && !(canRenew && price > 0) ? (
                 <Button disabled variant="outline" className="w-full">Current Plan</Button>
               ) : (
                 <Button
@@ -222,7 +224,7 @@ function BillingContent() {
                   style={{ background: popular ? "hsl(150 80% 24%)" : "hsl(150 40% 30%)" }}
                 >
                   {payingPlan === plan.id ? <Loader2 className="h-4 w-4 animate-spin" />
-                    : price <= 0 ? "Downgrade" : <><CreditCard className="h-4 w-4 mr-1" /> Subscribe</>}
+                    : price <= 0 ? "Downgrade" : <><CreditCard className="h-4 w-4 mr-1" /> {isCurrent && data?.expired ? "Renew" : "Subscribe"}</>}
                 </Button>
               )}
             </div>

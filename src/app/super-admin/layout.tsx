@@ -152,6 +152,7 @@ export default function SuperAdminLayout({
             variant="ghost"
             size="icon"
             className="lg:hidden"
+            aria-label="Open menu"
             onClick={() => setSidebarOpen(true)}
           >
             {sidebarOpen ? (

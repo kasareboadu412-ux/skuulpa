@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { getCurrentUser, getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -31,7 +31,6 @@ export async function POST(request: NextRequest) {
     if (!plan_id) return NextResponse.json({ error: "plan_id is required" }, { status: 400 });
 
     const db = getServiceClient();
-    const supabase = await createSupabaseServerClient();
 
     // Fetch the plan details.
     const { data: plan } = await db
@@ -50,7 +49,7 @@ export async function POST(request: NextRequest) {
       .eq("id", schoolId)
       .maybeSingle();
 
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getCurrentUser();
     const email = user?.email ?? (school as { email?: string } | null)?.email ?? "";
     if (!email) return NextResponse.json({ error: "Could not determine billing email" }, { status: 400 });
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, requireSchoolAdmin, requireSuperAdmin } from "@/lib/auth-guard";
+import { hideSchoolSecrets } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,7 @@ export async function GET(request: NextRequest) {
     if (superAuth instanceof NextResponse) return superAuth;
 
     try {
-      const supabase = await createSupabaseServerClient();
+      const supabase = getServiceClient();
       const { data, error } = await supabase.from("schools").select("*").order("name", { ascending: true });
       if (error) return NextResponse.json({ error: "Failed to fetch schools" }, { status: 400 });
       return NextResponse.json({ data });
@@ -27,10 +28,10 @@ export async function GET(request: NextRequest) {
   // Fetching a specific school requires staff auth; scoped to own school
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
-  const { schoolId } = auth;
+  const { schoolId, role } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     if (id) {
       if (id !== schoolId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -40,7 +41,7 @@ export async function GET(request: NextRequest) {
         .eq("id", id)
         .single();
       if (error || !data) return NextResponse.json({ error: "School not found" }, { status: 404 });
-      return NextResponse.json({ data });
+      return NextResponse.json({ data: hideSchoolSecrets(data, role) });
     }
 
     if (short_code) {
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
         .eq("id", schoolId)
         .single();
       if (error || !data) return NextResponse.json({ error: "School not found" }, { status: 404 });
-      return NextResponse.json({ data });
+      return NextResponse.json({ data: hideSchoolSecrets(data, role) });
     }
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

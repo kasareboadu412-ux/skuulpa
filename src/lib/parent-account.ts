@@ -1,4 +1,5 @@
 import { getServiceClient } from "./supabase-server";
+import { resolveRole } from "./auth-guard";
 
 /**
  * Result of ensuring a parent login account exists.
@@ -19,10 +20,28 @@ export interface ParentProvisionResult {
 
 /**
  * Normalize a phone number to a digits-only-ish key used for the parent's
- * synthetic auth email. Strips whitespace; keeps a leading "+" if present.
+ * synthetic auth email. Keeps a leading "+" if present.
  */
 export function normalizeParentPhone(phone: string): string {
-  return phone.trim().replace(/\s+/g, "");
+  const digits = phone.replace(/\D/g, "");
+  return phone.trim().startsWith("+") ? `+${digits}` : digits;
+}
+
+/**
+ * The ways one Ghana number may have been typed: 024…, 24…, +23324…, 23324….
+ * Digits and "+" only, so they are safe inside a PostgREST filter.
+ */
+export function phoneVariants(phone: string): string[] {
+  const typed = normalizeParentPhone(phone);
+  const digits = typed.replace("+", "");
+  const local = digits.startsWith("233") ? "0" + digits.slice(3) : digits.startsWith("0") ? digits : "0" + digits;
+  return Array.from(new Set([typed, local, "+233" + local.slice(1), "233" + local.slice(1)]));
+}
+
+/** Whether a parent login was made for this phone number. */
+function isLoginFor(email: string | null | undefined, phone: string): boolean {
+  const m = email?.match(/^parent_(.+)@(?:skuulr|skooly)\.parent$/i);
+  return !!m && phoneVariants(phone).includes(normalizeParentPhone(m[1]));
 }
 
 /**
@@ -45,8 +64,9 @@ export function parentPinPassword(pin: string): string {
  * PIN stored as their password and `{ role: "parent" }` in user metadata.
  *
  * This is idempotent:
- *  - If another student already references a parent account for this phone, we
- *    reuse that account (multi-child families share one login).
+ *  - If another student already references the account of this phone, we reuse
+ *    it (multi-child families share one login). A match on someone's second
+ *    contact number is not enough: that student's login is the other parent's.
  *  - Otherwise a new account is created with a default PIN (last 4 phone digits),
  *    which is returned so staff can share it with the parent.
  */
@@ -63,17 +83,19 @@ export async function ensureParentAccount(
   const db = getServiceClient();
 
   // ── Reuse an existing parent account for this phone (e.g. siblings) ──
-  const { data: sibling } = await db
+  const { data: siblings } = await db
     .from("students")
     .select("parent_user_id")
-    .or(`parent_primary_phone.eq.${normalized},parent_secondary_phone.eq.${normalized}`)
+    .in("parent_primary_phone", phoneVariants(normalized))
     .not("parent_user_id", "is", null)
-    .limit(1)
-    .maybeSingle();
+    .limit(20);
 
-  const existingUserId = (sibling as { parent_user_id: string | null } | null)?.parent_user_id ?? null;
-  if (existingUserId) {
-    return { userId: existingUserId, pin: null, created: false };
+  const candidates = new Set((siblings ?? []).map((s) => (s as { parent_user_id: string }).parent_user_id));
+  for (const id of candidates) {
+    const { data: u } = await db.auth.admin.getUserById(id);
+    if (u?.user && resolveRole(u.user) === "parent" && isLoginFor(u.user.email, normalized)) {
+      return { userId: id, pin: null, created: false };
+    }
   }
 
   // ── Create a fresh parent auth account ──
@@ -81,25 +103,34 @@ export async function ensureParentAccount(
   const digits = normalized.replace(/\D/g, "");
   const pin = digits.slice(-4);
 
-  const { data, error } = await db.auth.admin.createUser({
-    email,
-    password: parentPinPassword(pin),
-    email_confirm: true,
-    user_metadata: { role: "parent", name, phone: normalized },
-    app_metadata: { role: "parent" },
-  });
+  const create = () =>
+    db.auth.admin.createUser({
+      email,
+      password: parentPinPassword(pin),
+      email_confirm: true,
+      user_metadata: { role: "parent", name, phone: normalized },
+      app_metadata: { role: "parent" },
+    });
+  let { data, error } = await create();
+
+  if (error && error.message.toLowerCase().includes("already")) {
+    // The login exists but no student points to it (e.g. the child was
+    // removed). generateLink is the admin API's lookup by email; it sends nothing.
+    const { data: link } = await db.auth.admin.generateLink({ type: "magiclink", email });
+    const found = link?.user;
+    if (found && resolveRole(found) === "parent") {
+      return { userId: found.id, pin: null, created: false };
+    }
+    if (found && !resolveRole(found)) {
+      // Not made by us: someone signed up on this parent's address from
+      // outside to be handed their children. Remove it and start clean.
+      await db.auth.admin.deleteUser(found.id);
+      ({ data, error } = await create());
+    }
+  }
 
   if (error || !data?.user) {
-    // Most likely the auth user already exists but no student referenced it yet.
-    // We can't recover the PIN here; surface the situation without failing the
-    // caller's primary operation (creating the student).
-    const alreadyExists = (error?.message ?? "").toLowerCase().includes("already");
-    return {
-      userId: null,
-      pin: null,
-      created: false,
-      error: alreadyExists ? "Parent login already exists for this phone." : error?.message,
-    };
+    return { userId: null, pin: null, created: false, error: error?.message };
   }
 
   return { userId: data.user.id, pin, created: true };

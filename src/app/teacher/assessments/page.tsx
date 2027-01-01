@@ -292,7 +292,7 @@ export default function TeacherAssessmentsPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>New Assessment</CardTitle>
-                <Button variant="ghost" size="icon" onClick={() => setShowCreate(false)}><X className="h-4 w-4" /></Button>
+                <Button aria-label="Close" variant="ghost" size="icon" onClick={() => setShowCreate(false)}><X className="h-4 w-4" /></Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -358,7 +358,7 @@ export default function TeacherAssessmentsPage() {
                   <CardTitle>{scoreModal.assessment.name}</CardTitle>
                   <CardDescription>Max score: {scoreModal.assessment.max_score}</CardDescription>
                 </div>
-                <Button variant="ghost" size="icon" onClick={() => setScoreModal({ open: false, assessment: null })}><X className="h-4 w-4" /></Button>
+                <Button aria-label="Close" variant="ghost" size="icon" onClick={() => setScoreModal({ open: false, assessment: null })}><X className="h-4 w-4" /></Button>
               </div>
               {/* Manual / Scan toggle */}
               <div className="flex rounded-lg border p-1 bg-muted/50 mt-2 w-fit gap-1">

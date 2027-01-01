@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data, error } = await supabase
       .from("bus_routes")
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { zones, bus_stops } = body;
     if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Route name is required" }, { status: 400 });

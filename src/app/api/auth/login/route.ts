@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureParentAccount, parentPinPassword } from "@/lib/parent-account";
+import { ensureParentAccount, parentPinPassword, phoneVariants } from "@/lib/parent-account";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
@@ -74,7 +74,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
 
   // ─── Authenticate via Supabase Auth ───
   const supabase = await createSupabaseServerClient();
-  const db = supabase as any;
+  const db = getServiceClient();
 
   const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
     email: emailStr,
@@ -102,7 +102,15 @@ async function handleStaffLogin(body: Record<string, unknown>) {
   // ─── Check user role — must be staff ───
   const role = resolveRole(user) || undefined;
 
-  if (!role || role === "parent") {
+  if (!role) {
+    await supabase.auth.signOut();
+    return NextResponse.json(
+      { error: "This account isn't linked to a school. Please contact your school administrator." },
+      { status: 403 }
+    );
+  }
+
+  if (role === "parent") {
     // This user exists but is a parent — redirect to parent flow
     await supabase.auth.signOut();
     return NextResponse.json(
@@ -113,7 +121,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
 
   // ─── Refuse staff of suspended/disabled schools ───
   {
-    const { data: staffRow } = await getServiceClient()
+    const { data: staffRow } = await db
       .from("teachers")
       .select("school:schools(status)")
       .eq("user_id", user.id)
@@ -135,16 +143,17 @@ async function handleStaffLogin(body: Record<string, unknown>) {
 
   if (role === "proprietor") {
     // Proprietors are the school owners — fetch school info
-    const { data: school } = await supabase
+    const { data: owner } = await db.from("teachers").select("school_id").eq("user_id", user.id).limit(1).maybeSingle();
+    const { data: school } = await db
       .from("schools")
       .select("id, name, logo_url, subscription_plan")
-      .eq("id", (user.user_metadata?.school_id as string) ?? "")
+      .eq("id", (owner as { school_id: string } | null)?.school_id ?? user.app_metadata?.school_id ?? "")
       .maybeSingle();
 
     const schoolData = school as unknown as { id: string; name: string | null; logo_url: string | null; subscription_plan: string | null } | null;
     profile = schoolData ? { id: schoolData.id, name: schoolData.name, logo_url: schoolData.logo_url, subscription_plan: schoolData.subscription_plan } : null;
   } else if (role === "admin" || role === "teacher" || role === "accountant") {
-    const { data: teacher } = await supabase
+    const { data: teacher } = await db
       .from("teachers")
       .select("id, first_name, last_name, phone, school_id, status")
       .eq("user_id", user.id)
@@ -167,7 +176,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
       let schoolLogo: string | null = null;
       let subPlan: string | null = null;
       if (schoolId) {
-        const { data: school } = await supabase
+        const { data: school } = await db
           .from("schools")
           .select("id, name, logo_url, subscription_plan")
           .eq("id", schoolId)
@@ -200,7 +209,7 @@ async function handleStaffLogin(body: Record<string, unknown>) {
 
   let isSuperAdmin = !!(envEmail && userEmail === envEmail);
   if (!isSuperAdmin) {
-    const { data: superAdmin } = await (supabase as any)
+    const { data: superAdmin } = await db
       .from("super_admins")
       .select("id, role")
       .eq("email", userEmail)
@@ -247,8 +256,8 @@ async function handleParentLogin(body: Record<string, unknown>) {
     );
   }
 
-  const phoneStr = (phone as string).trim().replace(/\s+/g, "");
-  if (phoneStr.length < 10) {
+  const phoneStr = String(phone).trim().replace(/\s+/g, "");
+  if (phoneStr.replace(/\D/g, "").length < 9) {
     return NextResponse.json(
       { error: "Please enter a valid phone number (e.g., 024XXXXXXX)." },
       { status: 400 }
@@ -269,20 +278,25 @@ async function handleParentLogin(body: Record<string, unknown>) {
 
   // The school may have saved the number as 024…, +23324… or 23324…; find the
   // family's actual login account whichever way it was typed.
-  const digits = phoneStr.replace(/\D/g, "");
-  const local = digits.startsWith("233") ? "0" + digits.slice(3) : digits.startsWith("0") ? digits : "0" + digits;
-  const variants = Array.from(new Set([phoneStr, local, "+233" + local.slice(1), "233" + local.slice(1)]));
-  const quoted = variants.map((v) => `"${v.replace(/"/g, "")}"`).join(",");
+  const variants = phoneVariants(phoneStr);
+  const local = variants.find((v) => v.startsWith("0")) ?? variants[0];
+  const quoted = variants.map((v) => `"${v}"`).join(",");
   const admin = getServiceClient();
-  const { data: linked } = await admin
-    .from("students")
-    .select("parent_user_id")
-    .or(`parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`)
-    .not("parent_user_id", "is", null)
-    .limit(1)
-    .maybeSingle();
+  // Main contact first: where the number is only a child's second contact, the
+  // linked login belongs to the other parent.
+  let linkedId: string | null = null;
+  for (const column of ["parent_primary_phone", "parent_secondary_phone"]) {
+    const { data: linked } = await admin
+      .from("students")
+      .select("parent_user_id")
+      .in(column, variants)
+      .not("parent_user_id", "is", null)
+      .limit(1)
+      .maybeSingle();
+    linkedId = (linked as { parent_user_id: string | null } | null)?.parent_user_id ?? null;
+    if (linkedId) break;
+  }
   let knownEmail: string | null = null;
-  const linkedId = (linked as { parent_user_id: string | null } | null)?.parent_user_id;
   if (linkedId) {
     const { data: u } = await admin.auth.admin.getUserById(linkedId);
     knownEmail = u?.user?.email ?? null;
@@ -321,7 +335,10 @@ async function handleParentLogin(body: Record<string, unknown>) {
       const stored = variants.find((v) => kids.some((k) => k.parent_primary_phone === v || k.parent_secondary_phone === v)) ?? local;
       const made = await ensureParentAccount(stored, `Parent of ${kids[0].first_name} ${kids[0].last_name}`);
       if (made.userId) {
-        await admin.from("students").update({ parent_user_id: made.userId }).in("id", kids.map((k) => k.id));
+        // Only where this is the main contact; a second contact still sees the
+        // child by phone number without taking over its login.
+        const own = kids.filter((k) => k.parent_primary_phone && variants.includes(k.parent_primary_phone)).map((k) => k.id);
+        if (own.length) await admin.from("students").update({ parent_user_id: made.userId }).in("id", own);
         const { data: u } = await admin.auth.admin.getUserById(made.userId);
         if (u?.user?.email) {
           const res = await supabase.auth.signInWithPassword({ email: u.user.email, password: parentPinPassword(pin) });
@@ -362,12 +379,10 @@ async function handleParentLogin(body: Record<string, unknown>) {
   }
 
   // ─── Fetch children for this parent ───
-  const { data: children } = await supabase
+  const { data: children } = await admin
     .from("students")
     .select("id, first_name, last_name, admission_number, class_id, school_id")
-    .or(
-      `parent_primary_phone.eq.${phoneStr},parent_secondary_phone.eq.${phoneStr}`
-    )
+    .or(`parent_user_id.eq.${user.id},parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`)
     .eq("status", "active");
 
   // ─── Fetch school info from first child's school ───
@@ -376,7 +391,7 @@ async function handleParentLogin(body: Record<string, unknown>) {
 
   if (children && children.length > 0) {
     const child = children[0] as unknown as { school_id: string };
-    const { data: school } = await supabase
+    const { data: school } = await admin
       .from("schools")
       .select("name, logo_url")
       .eq("id", child.school_id)

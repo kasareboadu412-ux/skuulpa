@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAll } from "@/lib/fetch-all";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { isSchoolAdmin, requireStaffModule } from "@/lib/auth-guard";
+import { canWorkWithClass, checkSchoolRefs } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const student_id = searchParams.get("student_id");
     const term_id = searchParams.get("term_id");
@@ -147,7 +148,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { student_id, class_id, term_id, teacher_comments, headteacher_remarks } = body;
 
@@ -168,12 +169,19 @@ export async function POST(request: NextRequest) {
     }
     if (!classId) return NextResponse.json({ error: "Student is not assigned to a class" }, { status: 400 });
 
-    // CA/exam split — from request, else school settings, else 50/50.
+    if (!(await canWorkWithClass(auth, classId))) {
+      return NextResponse.json({ error: "You can only generate report cards for classes you teach" }, { status: 403 });
+    }
+    const refError = await checkSchoolRefs(schoolId, { term_id });
+    if (refError) return NextResponse.json({ error: refError }, { status: 404 });
+    const isAdmin = isSchoolAdmin(auth.role);
+
+    // CA/exam split — from an admin's request, else the school's settings.
     const { data: school } = await supabase
       .from("schools").select("name, settings").eq("id", schoolId).maybeSingle();
     const settings = (school as { settings?: Record<string, unknown> } | null)?.settings ?? {};
     // CA share of the final grade; exam takes the rest. Default 30% CA / 70% exam.
-    const caWeightPct = Number(body.ca_weight ?? settings.ca_weight_pct ?? 30);
+    const caWeightPct = Number((isAdmin ? body.ca_weight : undefined) ?? settings.ca_weight_pct ?? 30);
     const caW = Math.min(100, Math.max(0, caWeightPct)) / 100;
 
     // Assessments for this class + term.
@@ -215,8 +223,12 @@ export async function POST(request: NextRequest) {
       reports.set(s.id, computeReport(assessments as AssessmentRow[], scoresByStudent.get(s.id)!, caW));
     }
 
+    // Nobody is ranked, or given a report of 0%, on marks that don't exist. This
+    // also keeps the card a pupil earned in the class they have since left.
+    const graded = students.filter((s) => reports.get(s.id)!.subjects.length > 0);
+
     // Competition ranking by overall average (desc).
-    const ranked = [...students].sort((a, b) => (reports.get(b.id)!.average) - (reports.get(a.id)!.average));
+    const ranked = [...graded].sort((a, b) => (reports.get(b.id)!.average) - (reports.get(a.id)!.average));
     const positionOf = new Map<string, number>();
     let lastAvg = -1, lastPos = 0;
     ranked.forEach((s, i) => {
@@ -232,8 +244,13 @@ export async function POST(request: NextRequest) {
     const termObj = term as { name?: string; academic_year?: { name?: string } | { name?: string }[] } | null;
     const ay = Array.isArray(termObj?.academic_year) ? termObj?.academic_year[0] : termObj?.academic_year;
 
-    const targets = student_id ? students.filter((s) => s.id === student_id) : students;
-    if (targets.length === 0) return NextResponse.json({ error: "Student not found in class" }, { status: 404 });
+    if (student_id && !students.some((s) => s.id === student_id)) {
+      return NextResponse.json({ error: "Student not found in class" }, { status: 404 });
+    }
+    const targets = student_id ? graded.filter((s) => s.id === student_id) : graded;
+    if (targets.length === 0) {
+      return NextResponse.json({ error: "No marks have been entered for this term yet" }, { status: 400 });
+    }
 
     const rows = targets.map((s) => {
       const rep = reports.get(s.id)!;
@@ -249,7 +266,7 @@ export async function POST(request: NextRequest) {
           average_score: rep.average,
           subjects_count: rep.subjects.length,
           overall_position: position,
-          total_students: students.length,
+          total_students: graded.length,
           ca_weight: Math.round(caW * 100),
           exam_weight: Math.round((1 - caW) * 100),
         },
@@ -260,8 +277,9 @@ export async function POST(request: NextRequest) {
         overall_position: position,
         total_score: rep.total_score,
         average_score: rep.average,
-        teacher_comments: student_id ? (teacher_comments ?? null) : null,
-        headteacher_remarks: student_id ? (headteacher_remarks ?? null) : null,
+        // Left out unless given, so regenerating keeps what was written before.
+        ...(student_id && teacher_comments !== undefined ? { teacher_comments } : {}),
+        ...(student_id && isAdmin && headteacher_remarks !== undefined ? { headteacher_remarks } : {}),
         data: snapshot,
         generated_at: new Date().toISOString(),
       };

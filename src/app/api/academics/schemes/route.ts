@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { canWorkWithClass, checkSchoolRefs, myTeacherId, pick } from "@/lib/school-refs";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const class_id = searchParams.get("class_id");
     const subject_id = searchParams.get("subject_id");
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { class_id } = body;
 
@@ -57,6 +57,9 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (!classRow) return NextResponse.json({ error: "Class not found" }, { status: 404 });
+    if (!(await canWorkWithClass(auth, class_id))) {
+      return NextResponse.json({ error: "You can only do this for classes you teach" }, { status: 403 });
+    }
 
     const refError = await checkSchoolRefs(schoolId, body);
     if (refError) return NextResponse.json({ error: refError }, { status: 404 });

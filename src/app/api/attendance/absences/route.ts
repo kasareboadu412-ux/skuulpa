@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { isSchoolAdmin, requireStaff } from "@/lib/auth-guard";
+import { canWorkWithClass } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const date = searchParams.get("date");
     const date_from = searchParams.get("date_from");
@@ -52,9 +53,9 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
-    const { student_id, attendance_record_id, date, class_id, notification_channel } = body;
+    const { student_id, attendance_record_id, date, notification_channel } = body;
 
     if (!student_id) return NextResponse.json({ error: "student_id is required" }, { status: 400 });
 
@@ -67,8 +68,17 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (!studentRow) return NextResponse.json({ error: "Student not found" }, { status: 404 });
+    const studentClass = (studentRow as { class_id: string | null }).class_id;
+    if (!studentClass ? !isSchoolAdmin(auth.role) : !(await canWorkWithClass(auth, studentClass))) {
+      return NextResponse.json({ error: "You can only do this for pupils you teach" }, { status: 403 });
+    }
 
     let attendanceId = attendance_record_id;
+    if (attendanceId) {
+      const { data: record } = await supabase
+        .from("attendance_records").select("id").eq("id", attendanceId).eq("student_id", student_id).maybeSingle();
+      if (!record) return NextResponse.json({ error: "Attendance record not found" }, { status: 404 });
+    }
     if (!attendanceId) {
       const attendanceDate = date ?? new Date().toISOString().split("T")[0];
       const { data: existingAttendance } = await supabase
@@ -83,7 +93,7 @@ export async function POST(request: NextRequest) {
       } else {
         const { data: newAttendance } = await supabase
           .from("attendance_records")
-          .insert([{ student_id, class_id: studentRow.class_id ?? class_id ?? null, date: attendanceDate, status: "absent" }])
+          .insert([{ student_id, class_id: studentClass, date: attendanceDate, status: "absent" }])
           .select("id")
           .single();
         attendanceId = newAttendance?.id;
@@ -106,7 +116,7 @@ export async function POST(request: NextRequest) {
       .insert([{
         attendance_record_id: attendanceId,
         student_id,
-        class_id: studentRow.class_id ?? class_id ?? null,
+        class_id: studentClass,
         date: notificationDate,
         notification_channel: notification_channel ?? "whatsapp",
         notification_status: "pending",

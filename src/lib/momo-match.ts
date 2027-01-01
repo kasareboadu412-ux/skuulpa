@@ -126,15 +126,18 @@ export async function matchMomoRows(db: Db, schoolId: string, rows: MomoRow[]): 
   const seen = new Map<string, string>();
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200);
-    const { data: hits } = await db
-      .from("fee_payments")
-      .select("transaction_id, receipt_number, student:students!inner(school_id, first_name, last_name)")
-      .in("transaction_id", chunk)
-      .eq("student.school_id", schoolId)
-      .neq("status", "failed");
-    for (const h of (hits ?? []) as unknown as Array<{ transaction_id: string; receipt_number: string | null; student: { first_name: string; last_name: string } | { first_name: string; last_name: string }[] }>) {
-      const st = Array.isArray(h.student) ? h.student[0] : h.student;
-      seen.set(h.transaction_id, `Already recorded for ${st?.first_name ?? ""} ${st?.last_name ?? ""}${h.receipt_number ? ` (${h.receipt_number})` : ""}`.trim());
+    // Payments typed in by hand keep the MoMo ID in momo_reference.
+    for (const column of ["transaction_id", "momo_reference"] as const) {
+      const { data: hits } = await db
+        .from("fee_payments")
+        .select("transaction_id, momo_reference, receipt_number, student:students!inner(school_id, first_name, last_name)")
+        .in(column, chunk)
+        .eq("student.school_id", schoolId)
+        .neq("status", "failed");
+      for (const h of (hits ?? []) as unknown as Array<{ transaction_id: string; momo_reference: string; receipt_number: string | null; student: { first_name: string; last_name: string } | { first_name: string; last_name: string }[] }>) {
+        const st = Array.isArray(h.student) ? h.student[0] : h.student;
+        seen.set(h[column], `Already recorded for ${st?.first_name ?? ""} ${st?.last_name ?? ""}${h.receipt_number ? ` (${h.receipt_number})` : ""}`.trim());
+      }
     }
   }
   const inThisImport = new Set<string>();

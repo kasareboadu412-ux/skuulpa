@@ -359,8 +359,8 @@ export default function SuperAdminOverview() {
                       {formatDate(school.created_at)}
                     </p>
                   </div>
-                  <Link href={`/super-admin/schools`}>
-                    <Button variant="ghost" size="sm">
+                  <Link href={`/super-admin/schools`} aria-label="View schools">
+                    <Button variant="ghost" size="sm" aria-label="View schools">
                       <ArrowUpRight className="h-4 w-4" />
                     </Button>
                   </Link>

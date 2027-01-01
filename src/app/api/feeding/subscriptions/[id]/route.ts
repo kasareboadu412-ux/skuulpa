@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import { removeUnpaidServiceFees } from "@/lib/service-fees";
 
@@ -25,7 +25,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     // Verify the subscription belongs to a student in this school.
     const { data: sub } = await supabase

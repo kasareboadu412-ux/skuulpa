@@ -149,6 +149,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
               <Badge variant="outline" className="text-xs ml-1">Teacher</Badge>
             </Link>
             <button
+              aria-label="Close menu"
               className="lg:hidden text-gray-500 hover:text-gray-700"
               onClick={() => setSidebarOpen(false)}
             >
@@ -210,6 +211,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
           <div className="flex items-center justify-between px-4 py-3 lg:px-6">
             <div className="flex items-center gap-3">
               <button
+                aria-label="Open menu"
                 className="lg:hidden text-gray-500 hover:text-gray-700"
                 onClick={() => setSidebarOpen(true)}
               >

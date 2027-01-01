@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -21,7 +21,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { error } = await supabase
       .from("expenses")

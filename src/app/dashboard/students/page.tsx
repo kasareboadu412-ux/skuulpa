@@ -192,7 +192,7 @@ function StudentForm({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>{editStudent ? "Edit Student" : "Add New Student"}</CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
           <CardDescription>
             {editStudent ? "Update student details" : "Register a new student"}
@@ -572,7 +572,7 @@ function ImportModal({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2"><FileSpreadsheet className="h-5 w-5" /> Batch Import Students</CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
           <CardDescription>Download the template, fill it in, then upload to add many students at once.</CardDescription>
         </CardHeader>
@@ -807,9 +807,9 @@ export default function StudentsPage() {
                     <td className="p-4"><StatusBadge status={s.status} /></td>
                     <td className="p-4">
                       <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
-                        <Button variant="ghost" size="icon" onClick={() => setSelectedStudent(s)}><Eye className="h-4 w-4" /></Button>
-                        <Button variant="ghost" size="icon" onClick={() => { setEditStudent(s); setShowForm(true); }}><Edit className="h-4 w-4" /></Button>
-                        <Button variant="ghost" size="icon" onClick={() => setDeleteTarget(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        <Button aria-label="View" variant="ghost" size="icon" onClick={() => setSelectedStudent(s)}><Eye className="h-4 w-4" /></Button>
+                        <Button aria-label="Edit" variant="ghost" size="icon" onClick={() => { setEditStudent(s); setShowForm(true); }}><Edit className="h-4 w-4" /></Button>
+                        <Button aria-label="Delete" variant="ghost" size="icon" onClick={() => setDeleteTarget(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
                       </div>
                     </td>
                   </tr>

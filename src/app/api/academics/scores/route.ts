@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule } from "@/lib/auth-guard";
+import { canWorkWithClass } from "@/lib/school-refs";
 
 export const runtime = "nodejs";
 
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const assessment_id = searchParams.get("assessment_id");
     const student_id = searchParams.get("student_id");
@@ -43,13 +44,28 @@ function scoreError(score: unknown, max: number): string | null {
   return null;
 }
 
+/**
+ * Pupils whose marks may not be entered here: not in the assessment's class.
+ * Someone already marked stays editable after moving to another class.
+ */
+async function hasOutsider(assessmentId: string, classId: string, schoolId: string, studentIds: string[]): Promise<boolean> {
+  const db = getServiceClient();
+  const ids = Array.from(new Set(studentIds));
+  const [{ data: inClass }, { data: marked }] = await Promise.all([
+    db.from("students").select("id").eq("school_id", schoolId).eq("class_id", classId).in("id", ids),
+    db.from("assessment_scores").select("student_id").eq("assessment_id", assessmentId).in("student_id", ids),
+  ]);
+  const ok = new Set([...(inClass ?? []).map((s) => s.id), ...(marked ?? []).map((s) => s.student_id)]);
+  return ids.some((id) => !ok.has(id));
+}
+
 export async function POST(request: NextRequest) {
   const auth = await requireStaffModule("academics");
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
 
     if (Array.isArray(body.scores)) {
@@ -62,18 +78,27 @@ export async function POST(request: NextRequest) {
       // Verify assessment belongs to this school via class
       const { data: assessment } = await supabase
         .from("assessments")
-        .select("max_score, class:classes!inner(school_id)")
+        .select("max_score, class_id, class:classes!inner(school_id)")
         .eq("id", assessment_id)
         .eq("class.school_id", schoolId)
         .maybeSingle();
 
       if (!assessment) return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
 
+      const classId = (assessment as unknown as { class_id: string }).class_id;
+      if (!(await canWorkWithClass(auth, classId))) {
+        return NextResponse.json({ error: "You can only enter marks for classes you teach" }, { status: 403 });
+      }
+
       const max = Number((assessment as { max_score: number | null }).max_score ?? 0);
       for (const s of scores as Array<{ student_id?: string; score?: unknown }>) {
         const err = scoreError(s.score, max);
         if (!s.student_id) return NextResponse.json({ error: "Each score needs a student_id" }, { status: 400 });
         if (err) return NextResponse.json({ error: err }, { status: 400 });
+      }
+
+      if (await hasOutsider(assessment_id, classId, schoolId, scores.map((s: { student_id: string }) => s.student_id))) {
+        return NextResponse.json({ error: "Some of these pupils are not in this class" }, { status: 400 });
       }
 
       const validatedScores = scores.map((s: { student_id: string; score?: number; remarks?: string }) => ({
@@ -101,12 +126,19 @@ export async function POST(request: NextRequest) {
     // Verify assessment belongs to this school
     const { data: assessment } = await supabase
       .from("assessments")
-      .select("id, max_score, class:classes!inner(school_id)")
+      .select("id, max_score, class_id, class:classes!inner(school_id)")
       .eq("id", assessment_id)
       .eq("class.school_id", schoolId)
       .maybeSingle();
 
     if (!assessment) return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
+    const classId = (assessment as unknown as { class_id: string }).class_id;
+    if (!(await canWorkWithClass(auth, classId))) {
+      return NextResponse.json({ error: "You can only enter marks for classes you teach" }, { status: 403 });
+    }
+    if (await hasOutsider(assessment_id, classId, schoolId, [student_id])) {
+      return NextResponse.json({ error: "This pupil is not in this class" }, { status: 400 });
+    }
     const singleErr = scoreError(score, Number((assessment as { max_score: number | null }).max_score ?? 0));
     if (singleErr) return NextResponse.json({ error: singleErr }, { status: 400 });
 

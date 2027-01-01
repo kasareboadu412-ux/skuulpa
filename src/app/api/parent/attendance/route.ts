@@ -43,13 +43,14 @@ export async function GET(request: NextRequest) {
 
     if (absError) return NextResponse.json({ error: absError.message }, { status: 500 });
 
-    const summary = { total: 0, present: 0, absent: 0, late: 0, permissionWithdrawn: 0, leftWithoutPermission: 0, presentPercentage: 0 };
+    const summary = { total: 0, present: 0, absent: 0, late: 0, excused: 0, permissionWithdrawn: 0, leftWithoutPermission: 0, presentPercentage: 0 };
     for (const r of attendanceRecords ?? []) {
       summary.total++;
       switch ((r as { status: string | null }).status) {
         case "present": summary.present++; break;
         case "absent": summary.absent++; break;
         case "late": summary.late++; break;
+        case "excused": summary.excused++; break;
         case "permission_withdrawn": summary.permissionWithdrawn++; break;
         case "left_without_permission": summary.leftWithoutPermission++; break;
       }

@@ -174,7 +174,7 @@ export default function TeacherSchemesPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>New Scheme of Work</CardTitle>
-                <Button variant="ghost" size="icon" onClick={() => setShowDialog(false)}><X className="h-4 w-4" /></Button>
+                <Button aria-label="Close" variant="ghost" size="icon" onClick={() => setShowDialog(false)}><X className="h-4 w-4" /></Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">

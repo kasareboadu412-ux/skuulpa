@@ -100,12 +100,9 @@ export async function middleware(request: NextRequest) {
   return supabaseResponse;
 }
 
-/**
- * Role from server-controlled app_metadata, falling back to user_metadata for
- * accounts created before roles were mirrored there.
- */
-function roleOf(user: { app_metadata?: Record<string, unknown>; user_metadata?: Record<string, unknown> }): string | undefined {
-  const r = user.app_metadata?.role ?? user.user_metadata?.role;
+/** Role from app_metadata, which only the server can write (see resolveRole). */
+function roleOf(user: { app_metadata?: Record<string, unknown> }): string | undefined {
+  const r = user.app_metadata?.role;
   return typeof r === "string" && r ? r : undefined;
 }
 
@@ -125,6 +122,8 @@ function getDefaultRedirect(role: string | undefined): string {
       return "/dashboard/fees";
     case "parent":
       return "/parent";
+    case "super_admin":
+      return "/super-admin";
     default:
       return "/dashboard";
   }

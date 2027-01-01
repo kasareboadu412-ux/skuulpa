@@ -289,7 +289,7 @@ export default function TeacherHomeworkPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>Assign Homework</CardTitle>
-                <Button variant="ghost" size="icon" onClick={() => setShowDialog(false)}><X className="h-4 w-4" /></Button>
+                <Button aria-label="Close" variant="ghost" size="icon" onClick={() => setShowDialog(false)}><X className="h-4 w-4" /></Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinance } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -8,13 +8,13 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ studentId: string }> }
 ) {
-  const auth = await requireStaff();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
     const { studentId } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data: student, error: studentError } = await supabase
       .from("students")
@@ -65,6 +65,9 @@ export async function GET(
       .reduce((sum: number, p: { amount_paid: number }) => sum + Number(p.amount_paid), 0);
 
     totalPaid += orphanTotalPaid;
+    for (const p of (orphanPayments ?? []) as Array<{ status: string; amount_paid: number }>) {
+      if (p.status === "pending") pendingPayments += Number(p.amount_paid);
+    }
 
     return NextResponse.json({
       data: {

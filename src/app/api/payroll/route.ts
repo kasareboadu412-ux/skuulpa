@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 import { computePayslip, type PayrollConfig } from "@/lib/ghana-payroll";
 import { getTaxRates } from "@/lib/tax-rates";
@@ -41,9 +41,12 @@ export async function PUT(request: NextRequest) {
   }
 
   const { configs } = await request.json();
+  if (!Array.isArray(configs)) return NextResponse.json({ error: "configs must be a list" }, { status: 400 });
   const db = getServiceClient();
 
-  const { data: school } = await db.from("schools").select("settings").eq("id", schoolId).maybeSingle();
+  // Everything else in settings is written back below, so it must have loaded.
+  const { data: school, error: readError } = await db.from("schools").select("settings").eq("id", schoolId).maybeSingle();
+  if (readError || !school) return NextResponse.json({ error: "Couldn't load the school's settings. Please try again." }, { status: 500 });
   const settings = (school?.settings ?? {}) as Record<string, unknown>;
   settings[SETTINGS_KEY] = configs;
 
@@ -66,10 +69,12 @@ export async function POST(request: NextRequest) {
   }
 
   const { period, month } = await request.json();
-  if (!period || !month) return NextResponse.json({ error: "period and month are required" }, { status: 400 });
+  if (!period || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month ?? ""))) {
+    return NextResponse.json({ error: "period and month (YYYY-MM) are required" }, { status: 400 });
+  }
 
   const db = getServiceClient();
-  const supabase = await createSupabaseServerClient();
+  const supabase = getServiceClient();
 
   const { data: school } = await db.from("schools").select("settings").eq("id", schoolId).maybeSingle();
   const settings = (school?.settings ?? {}) as Record<string, unknown>;
@@ -95,11 +100,21 @@ export async function POST(request: NextRequest) {
 
   const rates = await getTaxRates();
   const payslips = configs.map((c) => computePayslip(c, period, rates));
+  const unpayable = payslips.filter((p) => !Number.isFinite(p.net_pay) || p.net_pay < 0);
+  if (unpayable.length > 0) {
+    return NextResponse.json(
+      { error: `Deductions are more than the pay for ${unpayable.map((p) => p.teacher_name).join(", ")}. Correct their profile first.` },
+      { status: 400 }
+    );
+  }
   const payrollDate = `${month}-25`; // conventional payroll date: 25th of the month
 
   // Post one expense record per staff member (category: "salary").
-  const expenseRows = payslips.map((ps) => ({
+  const expenseRows = payslips.map((ps, i) => ({
     school_id: schoolId,
+    // Unique per school: a second run of the same month is refused by the
+    // database, even when both were started at the same moment.
+    payroll_key: `${month}#${i}`,
     category: "salary",
     amount: ps.net_pay,
     description: JSON.stringify({
@@ -120,6 +135,12 @@ export async function POST(request: NextRequest) {
   }));
 
   const { error } = await supabase.from("expenses").insert(expenseRows);
+  if (error?.code === "23505") {
+    return NextResponse.json(
+      { error: `Payroll for ${period} has already been posted. Delete those salary expenses first to re-run it.` },
+      { status: 409 }
+    );
+  }
   if (error) return NextResponse.json({ error: "Failed to post payroll: " + error.message }, { status: 400 });
 
   const totalNet = payslips.reduce((s, p) => s + p.net_pay, 0);

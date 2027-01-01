@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff, requireFinance } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinance } from "@/lib/auth-guard";
 import { applyEarlyPaymentDiscount } from "@/lib/fee-deadlines";
 
 export const runtime = "nodejs";
@@ -9,13 +9,13 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireStaff();
+  const auth = await requireFinance();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data, error } = await supabase
       .from("fee_payments")
@@ -44,7 +44,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     // Verify payment belongs to this school via student
     const { data: existing } = await supabase

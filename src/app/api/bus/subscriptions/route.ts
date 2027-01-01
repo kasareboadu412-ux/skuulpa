@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaffModule, forbidUnlessAdmin } from "@/lib/auth-guard";
 import {
   assignServiceFee,
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const student_id = searchParams.get("student_id");
     const route_id = searchParams.get("route_id");
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
     const { student_id, bus_route_id, stop_id, trip_type, start_date, end_date } = body;
     const billing_frequency: BillingFrequency = BILLING_FREQUENCIES.includes(body.billing_frequency)
@@ -77,6 +77,14 @@ export async function POST(request: NextRequest) {
 
     if (!route) return NextResponse.json({ error: "Bus route not found" }, { status: 404 });
 
+    if (stop_id) {
+      const { data: own } = await supabase.from("bus_stops").select("id").eq("id", stop_id).eq("bus_route_id", bus_route_id).maybeSingle();
+      if (!own) return NextResponse.json({ error: "That stop isn't on this route" }, { status: 400 });
+    }
+    if (end_date && end_date < start_date) {
+      return NextResponse.json({ error: "The end date is before the start date" }, { status: 400 });
+    }
+
     // Price comes from the zone the family lives in. Routes with several zones
     // must name one; before, every child silently paid the first zone's fee.
     const zones = ((route.zones ?? []) as Array<{ zone_name: string; fee: number }>).filter((z) => z && z.zone_name);
@@ -85,7 +93,7 @@ export async function POST(request: NextRequest) {
       zone = zones.find((z) => z.zone_name === body.zone_name);
       if (!zone) return NextResponse.json({ error: "That zone isn't on this route" }, { status: 400 });
     } else if (stop_id) {
-      const { data: stop } = await supabase.from("bus_stops").select("name").eq("id", stop_id).maybeSingle();
+      const { data: stop } = await supabase.from("bus_stops").select("name").eq("id", stop_id).eq("bus_route_id", bus_route_id).maybeSingle();
       zone = stop ? zones.find((z) => z.zone_name === (stop as { name: string }).name) : undefined;
     }
     if (!zone && zones.length === 1) zone = zones[0];

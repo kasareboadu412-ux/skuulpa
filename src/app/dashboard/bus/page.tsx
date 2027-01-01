@@ -170,7 +170,7 @@ function RouteModal({
               <RouteIcon className="h-5 w-5" />
               {editRoute ? "Edit Route" : "Add Bus Route"}
             </CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
           <CardDescription>Define a bus route with zone-based fee structure</CardDescription>
         </CardHeader>
@@ -195,7 +195,7 @@ function RouteModal({
                     <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400">GH₵</span>
                     <Input type="number" className="pl-8" value={zone.fee || ""} onChange={(e) => updateZone(i, "fee", Number(e.target.value))} />
                   </div>
-                  <Button variant="ghost" size="icon" className="text-red-400 h-8 w-8" onClick={() => removeZone(i)}><X className="h-3 w-3" /></Button>
+                  <Button aria-label="Remove" variant="ghost" size="icon" className="text-red-400 h-8 w-8" onClick={() => removeZone(i)}><X className="h-3 w-3" /></Button>
                 </div>
               ))}
             </div>
@@ -306,7 +306,7 @@ function SubscriptionModal({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2"><Bus className="h-5 w-5" /> Add Subscription</CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
           <CardDescription>Enroll a student on a bus route. The fee is billed to their account.</CardDescription>
         </CardHeader>
@@ -610,7 +610,7 @@ export default function BusPage() {
                       <td className="py-3 font-semibold">{formatCurrency(Number(s.fee_amount))}</td>
                       <td className="py-3"><Badge variant={s.is_active ? "success" : "secondary"}>{s.is_active ? "Active" : "Inactive"}</Badge></td>
                       <td className="py-3 text-right">
-                        <Button variant="ghost" size="icon" onClick={() => setRemoveSub(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        <Button aria-label="Delete" variant="ghost" size="icon" onClick={() => setRemoveSub(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
                       </td>
                     </tr>
                   ))}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, requireFinance, verifyClassBelongsToSchool } from "@/lib/auth-guard";
+import { parseAmount } from "@/lib/money";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export async function GET(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data, error } = await supabase
       .from("fee_structures")
@@ -41,12 +42,18 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const fields: Record<string, unknown> = { ...body };
     for (const k of ["school_id", "id", "created_at"]) delete fields[k];
     if (fields.class_id && !(await verifyClassBelongsToSchool(String(fields.class_id), schoolId))) {
       return NextResponse.json({ error: "Class not found" }, { status: 404 });
+    }
+
+    if (fields.amount !== undefined) {
+      const amount = parseAmount(fields.amount, { allowZero: true });
+      if (amount === null) return NextResponse.json({ error: "Enter a valid amount, zero or more" }, { status: 400 });
+      fields.amount = amount;
     }
 
     const { data, error } = await supabase
@@ -74,7 +81,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     const { data, error } = await supabase
       .from("fee_structures")

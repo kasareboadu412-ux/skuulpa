@@ -162,7 +162,7 @@ function SubscriptionModal({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2"><UtensilsCrossed className="h-5 w-5" /> Add Subscription</CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
           <CardDescription>Enroll a student on a feeding plan. The fee is billed to their account.</CardDescription>
         </CardHeader>
@@ -305,7 +305,7 @@ function PlanModal({
               <UtensilsCrossed className="h-5 w-5" />
               {editPlan ? "Edit Plan" : "Add Feeding Plan"}
             </CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
           <CardDescription>Define a meal plan and its daily cost</CardDescription>
         </CardHeader>
@@ -579,7 +579,7 @@ export default function FeedingPage() {
                       <td className="py-3 font-semibold">{formatCurrency(Number(s.feeding_plan?.daily_rate ?? 0))}</td>
                       <td className="py-3"><Badge variant={s.is_active ? "success" : "secondary"}>{s.is_active ? "Active" : "Inactive"}</Badge></td>
                       <td className="py-3 text-right">
-                        <Button variant="ghost" size="icon" onClick={() => setRemoveSub(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        <Button aria-label="Delete" variant="ghost" size="icon" onClick={() => setRemoveSub(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
                       </td>
                     </tr>
                   ))}

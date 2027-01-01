@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAll } from "@/lib/fetch-all";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaffModule } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireFinanceModule } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -28,12 +28,12 @@ interface Txn {
  * net profit/loss, category breakdowns and a merged transaction ledger.
  */
 export async function GET(request: NextRequest) {
-  const auth = await requireStaffModule("accounting");
+  const auth = await requireFinanceModule("accounting");
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const dateFrom = searchParams.get("date_from");
     const dateTo = searchParams.get("date_to");

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { requireStaff } from "@/lib/auth-guard";
+import { getServiceClient } from "@/lib/supabase-server";
+import { requireSchoolAdmin, requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
 
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const teacher_id = searchParams.get("teacher_id");
     const date = searchParams.get("date");
@@ -42,14 +42,14 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireStaff();
+  const auth = await requireSchoolAdmin();
   if (auth instanceof NextResponse) return auth;
   const { schoolId } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const body = await request.json();
-    const { teacher_id, date, clock_in_time, clock_out_time, recorded_by } = body;
+    const { teacher_id, date, clock_in_time, clock_out_time } = body;
 
     if (!teacher_id) {
       return NextResponse.json({ error: "teacher_id is required" }, { status: 400 });
@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
         is_present: !!clock_in_time,
         is_late,
         late_minutes: Math.max(0, lateMinutes),
-        recorded_by: recorded_by ?? null,
+        recorded_by: auth.userId,
       }])
       .select("*, teacher:teachers(*)")
       .single();

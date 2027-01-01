@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff } from "@/lib/auth-guard";
 
 export const runtime = "nodejs";
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     }
 
     const db = getServiceClient();
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
 
     // Fetch teacher row.
     const { data: teacher } = await supabase

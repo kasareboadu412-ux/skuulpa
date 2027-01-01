@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
+import { getServiceClient } from "@/lib/supabase-server";
 import { requireStaff, isSchoolAdmin, resolveRole } from "@/lib/auth-guard";
 import { randomInt } from "crypto";
+import { isReservedEmail } from "@/lib/reserved-emails";
 import { checkTeacherLimit } from "@/lib/plan-limits";
 
 export const runtime = "nodejs";
@@ -12,7 +13,7 @@ export async function GET(request: NextRequest) {
   const { schoolId, role: requesterRole } = auth;
 
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = getServiceClient();
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status");
 
@@ -88,6 +89,10 @@ export async function POST(request: NextRequest) {
     let tempPassword: string | null = null;
 
     if (email) {
+      if (await isReservedEmail(email)) {
+        return NextResponse.json({ error: "This email address can't be used for a staff account." }, { status: 403 });
+      }
+
       // Check whether an auth user already exists in the teachers table for this email
       const { data: existing } = await sbAdmin
         .from("teachers")
