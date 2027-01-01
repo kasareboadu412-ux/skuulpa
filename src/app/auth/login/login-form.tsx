@@ -274,11 +274,11 @@ export default function LoginForm() {
             </button>
           </form>
 
-          {mode === "staff" && (
-            <p className="text-center mt-5 text-xs text-gray-500">
-              Forgot password? Contact your school administrator.
-            </p>
-          )}
+          <p className="text-center mt-5 text-xs text-gray-500">
+            {mode === "staff"
+              ? "Forgot password? Contact your school administrator."
+              : "Forgot your PIN? Ask your school for a new one."}
+          </p>
 
           <p className="text-center mt-4 text-sm text-gray-500">
             {mode === "staff" ? (

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureParentAccount, parentPinPassword, phoneVariants } from "@/lib/parent-account";
+import { parentPinPassword, phoneVariants } from "@/lib/parent-account";
 import { createSupabaseServerClient, getServiceClient } from "@/lib/supabase-server";
 import { resolveRole } from "@/lib/auth-guard";
 import type { Teachers } from "@/lib/database.types";
@@ -279,7 +279,6 @@ async function handleParentLogin(body: Record<string, unknown>) {
   // The school may have saved the number as 024…, +23324… or 23324…; find the
   // family's actual login account whichever way it was typed.
   const variants = phoneVariants(phoneStr);
-  const local = variants.find((v) => v.startsWith("0")) ?? variants[0];
   const quoted = variants.map((v) => `"${v}"`).join(",");
   const admin = getServiceClient();
   // Main contact first: where the number is only a child's second contact, the
@@ -320,40 +319,9 @@ async function handleParentLogin(body: Record<string, unknown>) {
     }
   }
 
-  // Families enrolled while parent-account creation was broken have students
-  // but no login. Create it now, on the default PIN (the phone's last 4
-  // digits) — exactly the account enrolment should have made.
-  if (authError && !linkedId && pin === local.slice(-4)) {
-    const { data: orphans } = await admin
-      .from("students")
-      .select("id, first_name, last_name, parent_primary_phone, parent_secondary_phone")
-      .eq("status", "active")
-      .is("parent_user_id", null)
-      .or(`parent_primary_phone.in.(${quoted}),parent_secondary_phone.in.(${quoted})`);
-    const kids = (orphans ?? []) as Array<{ id: string; first_name: string; last_name: string; parent_primary_phone: string | null; parent_secondary_phone: string | null }>;
-    if (kids.length > 0) {
-      const stored = variants.find((v) => kids.some((k) => k.parent_primary_phone === v || k.parent_secondary_phone === v)) ?? local;
-      const made = await ensureParentAccount(stored, `Parent of ${kids[0].first_name} ${kids[0].last_name}`);
-      if (made.userId) {
-        // Only where this is the main contact; a second contact still sees the
-        // child by phone number without taking over its login.
-        const own = kids.filter((k) => k.parent_primary_phone && variants.includes(k.parent_primary_phone)).map((k) => k.id);
-        if (own.length) await admin.from("students").update({ parent_user_id: made.userId }).in("id", own);
-        const { data: u } = await admin.auth.admin.getUserById(made.userId);
-        if (u?.user?.email) {
-          const res = await supabase.auth.signInWithPassword({ email: u.user.email, password: parentPinPassword(pin) });
-          if (!res.error) {
-            authData = res.data;
-            authError = null;
-          }
-        }
-      }
-    }
-  }
-
   if (authError) {
     return NextResponse.json(
-      { error: "Invalid phone number or PIN. Please try again." },
+      { error: "Invalid phone number or PIN. Your school can give you a new PIN." },
       { status: 401 }
     );
   }

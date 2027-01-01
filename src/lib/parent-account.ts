@@ -1,3 +1,4 @@
+import { randomInt } from "crypto";
 import { getServiceClient } from "./supabase-server";
 import { resolveRole } from "./auth-guard";
 
@@ -8,7 +9,7 @@ import { resolveRole } from "./auth-guard";
  *               be resolved or the phone was invalid).
  * - `pin`     — the parent's login PIN, ONLY returned when a brand-new account
  *               was just created. For reused/existing accounts it is null
- *               because we never store or reset the PIN.
+ *               because the PIN is not stored; staff can reset it.
  * - `created` — true when a new auth account was provisioned this call.
  */
 export interface ParentProvisionResult {
@@ -48,12 +49,17 @@ function isLoginFor(email: string | null | undefined, phone: string): boolean {
  * The auth password stored for a parent PIN.
  *
  * Supabase Auth rejects passwords shorter than 6 characters by default, so a
- * bare 4-digit PIN can't be the password. Parents still type only their PIN;
- * the server maps it to this value. Accounts created before this change used
- * the bare PIN, which the login route still accepts.
+ * bare PIN is not the password. Parents still type only their PIN; the server
+ * maps it to this value. The oldest accounts used the bare PIN, which the login
+ * route still accepts.
  */
 export function parentPinPassword(pin: string): string {
   return `skuulr-pin:${pin}`;
+}
+
+/** A random 6-digit PIN: nothing about it can be worked out from the phone number. */
+export function generateParentPin(): string {
+  return String(randomInt(1_000_000)).padStart(6, "0");
 }
 
 /**
@@ -67,8 +73,7 @@ export function parentPinPassword(pin: string): string {
  *  - If another student already references the account of this phone, we reuse
  *    it (multi-child families share one login). A match on someone's second
  *    contact number is not enough: that student's login is the other parent's.
- *  - Otherwise a new account is created with a default PIN (last 4 phone digits),
- *    which is returned so staff can share it with the parent.
+ *  - Otherwise a new account is created with a random PIN, which is returned so staff can share it with the parent.
  */
 export async function ensureParentAccount(
   phone: string | null | undefined,
@@ -100,8 +105,7 @@ export async function ensureParentAccount(
 
   // ── Create a fresh parent auth account ──
   const email = `parent_${normalized}@skuulr.parent`;
-  const digits = normalized.replace(/\D/g, "");
-  const pin = digits.slice(-4);
+  const pin = generateParentPin();
 
   const create = () =>
     db.auth.admin.createUser({

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { ANON, BASE, PASSWORD, api, makeSchool, parentLogin, qaEmail, qaPhone, rest, sql, staffLogin, uid, uiLogin, type Api, type School } from "../lib/fixtures";
+import { ANON, BASE, PASSWORD, addPupil, api, makeSchool, parentLogin, qaEmail, qaPhone, rest, sql, staffLogin, uid, uiLogin, type Api, type School } from "../lib/fixtures";
 
 // Owner: .claude/agents/auth-rbac-agent.md
 let a: School, b: School;
@@ -211,6 +211,20 @@ test.describe("one school cannot touch another", () => {
     }
   });
 
+  test("resetting a PIN: only the pupil's own school, and never a login that opens another school", async () => {
+    const path = (id: string) => `/api/students/${id}/reset-pin`;
+    expect((await b.owner.call("POST", path(a.ama.id))).status).toBe(404);
+    for (const who of [a.teacher, a.accountant]) expect((await who.call("POST", path(a.ama.id))).status).toBe(403);
+
+    // School B enrols a child under a school A parent's number to get their PIN.
+    const victim = await addPupil(a.owner, a.classA, "Efua");
+    for (const phone of [victim.phone, `+233${victim.phone.slice(1)}`]) {
+      const bait = await addPupil(b.owner, b.classA, "Bait", phone);
+      expect((await b.owner.call("POST", path(bait.id))).status).toBe(409);
+    }
+    await parentLogin(victim.phone, victim.pin);
+  });
+
   test("a shared second phone does not hand a child to the wrong family", async () => {
     const mum = qaPhone(), uncle = qaPhone();
     await a.owner.ok("POST", "/api/students", { first_name: "Yaa", last_name: "Qabot", class_id: a.classA, parent_primary_phone: mum, parent_secondary_phone: uncle });
@@ -291,4 +305,56 @@ test("payment webhook: rejects bad signatures, upgrades once, survives replays",
   expect(await sql("select 1 from invoices where momo_reference=$1", [ref])).toHaveLength(1);
   // The database refuses this one (no such school): Paystack must hear 500 and try again.
   expect((await send(payload(`${ref}-err`).replace(b.schoolId, "00000000-0000-4000-8000-000000000000"))).status).toBe(500);
+});
+
+test.describe("parent PINs", () => {
+  test("a new PIN is random, and the phone's last digits never open an account", async () => {
+    const pins: string[] = [];
+    for (const name of ["P1", "P2", "P3"]) {
+      const k = await addPupil(a.owner, a.classA, name);
+      expect(k.pin).toMatch(/^\d{6}$/);
+      expect(k.phone.endsWith(k.pin)).toBe(false);
+      pins.push(k.pin);
+    }
+    expect(new Set(pins).size).toBe(3);
+
+    // A family whose login was never made: guessing must not make one.
+    const kid = await addPupil(a.owner, a.classA, "Nologin");
+    await sql("delete from auth.users where id=(select parent_user_id from students where id=$1)", [kid.id]);
+    await sql("update students set parent_user_id=null where id=$1", [kid.id]);
+    const x = await api();
+    expect((await x.call("POST", "/api/auth/login", { phone: kid.phone, pin: kid.phone.slice(-4), loginAs: "parent" })).status).toBe(401);
+    expect(await sql("select 1 from auth.users where email like $1", [`parent_${kid.phone}@%`])).toHaveLength(0);
+    // Staff can make it.
+    const { data } = await (await staffLogin(a.admin.email)).ok("POST", `/api/students/${kid.id}/reset-pin`);
+    await parentLogin(kid.phone, data.pin);
+  });
+
+  test("browser: staff reset a PIN; the old one and open sessions stop, siblings follow", async ({ page, browser }) => {
+    const kid = await addPupil(a.owner, a.classA, "Resetme");
+    const sister = await addPupil(a.owner, a.classA, "Sister", kid.phone);
+    // As existing parents have today: the last 4 digits.
+    await sql("update auth.users set encrypted_password=extensions.crypt($1, extensions.gen_salt('bf')) where id=(select parent_user_id from students where id=$2)",
+      [`skuulr-pin:${kid.phone.slice(-4)}`, kid.id]);
+    const before = await parentLogin(kid.phone, kid.phone.slice(-4));
+
+    await uiLogin(page, { email: a.admin.email });
+    await page.goto("/dashboard/students");
+    await page.getByPlaceholder(/Search by name/).fill("Resetme");
+    await page.getByRole("button", { name: /^View/ }).first().click();
+    await page.getByRole("button", { name: "Reset PIN" }).click();
+    await page.getByRole("button", { name: "Yes, reset PIN" }).click();
+    const toast = page.getByText(/New parent login/);
+    await expect(toast).toBeVisible();
+    await expect(page.getByRole("button", { name: "Close toast" })).toBeVisible();
+    await page.screenshot({ path: "qa/artifacts/screens/reset-pin.png", animations: "disabled" });
+    const pin = (await toast.textContent())!.match(/PIN (\d{6})/)![1];
+
+    expect((await before.call("GET", "/api/parent/students")).status).toBe(401);
+    expect((await (await api()).call("POST", "/api/auth/login", { phone: kid.phone, pin: kid.phone.slice(-4), loginAs: "parent" })).status).toBe(401);
+    const parent = await (await browser.newContext()).newPage();
+    await uiLogin(parent, { phone: kid.phone, pin });
+    const after = await parentLogin(kid.phone, pin);
+    expect((await after.ok("GET", `/api/parent/fees?studentId=${sister.id}`)).summary).toBeTruthy();
+  });
 });

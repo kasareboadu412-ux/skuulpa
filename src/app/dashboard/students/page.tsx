@@ -30,10 +30,14 @@ import {
   Eye,
   ChevronLeft,
   Trash2,
+  KeyRound,
   Upload,
   Download,
   FileSpreadsheet,
 } from "lucide-react";
+
+// The PIN is random and shown once, so it stays up until closed.
+const PIN_TOAST = { duration: Infinity, closeButton: true };
 
 interface ClassRow {
   id: string;
@@ -158,7 +162,7 @@ function StudentForm({
         if (data.parent_login?.pin) {
           toast.success(
             `Student updated. New parent login → phone ${data.parent_login.phone}, PIN ${data.parent_login.pin}.`,
-            { duration: 12000 }
+            PIN_TOAST
           );
         } else {
           toast.success("Student updated");
@@ -171,7 +175,7 @@ function StudentForm({
         if (data.parent_login?.pin) {
           toast.success(
             `Student added. Parent login → phone ${data.parent_login.phone}, PIN ${data.parent_login.pin}.${feeNote}`,
-            { duration: 12000 }
+            PIN_TOAST
           );
         } else {
           toast.success(`Student added.${feeNote}`);
@@ -277,6 +281,23 @@ function StudentDetailView({
     })();
   }, [student.id]);
 
+  const [confirmPin, setConfirmPin] = useState(false);
+  const [resettingPin, setResettingPin] = useState(false);
+  const resetPin = async () => {
+    setResettingPin(true);
+    try {
+      const res = await fetch(`/api/students/${student.id}/reset-pin`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { toast.error(data.error || "Failed to reset PIN"); return; }
+      toast.success(`New parent login → phone ${data.data.phone}, PIN ${data.data.pin}. Write it down: it is shown only once.`, PIN_TOAST);
+    } catch {
+      toast.error("Network error. Please try again.");
+    } finally {
+      setResettingPin(false);
+      setConfirmPin(false);
+    }
+  };
+
   const feeSummary = useMemo(() => {
     let total = 0, paid = 0;
     for (const fa of detail?.fee_assignments ?? []) {
@@ -352,7 +373,21 @@ function StudentDetailView({
               <div><dt className="text-xs text-gray-500">Date of Birth</dt><dd className="text-sm font-medium">{student.dob ? formatDate(student.dob) : "—"}</dd></div>
               <div><dt className="text-xs text-gray-500">Class</dt><dd className="text-sm font-medium">{student.class?.name ?? "Unassigned"}</dd></div>
               <div><dt className="text-xs text-gray-500">Enrollment Date</dt><dd className="text-sm font-medium">{student.enrollment_date ? formatDate(student.enrollment_date) : "—"}</dd></div>
-              <div><dt className="text-xs text-gray-500">Parent Phone</dt><dd className="text-sm font-medium">{student.parent_primary_phone}</dd></div>
+              <div><dt className="text-xs text-gray-500">Parent Phone</dt><dd className="text-sm font-medium">{student.parent_primary_phone}</dd>
+                {confirmPin ? (
+                  <div className="mt-2 space-y-2">
+                    <p className="text-xs text-gray-600">The parent&apos;s current PIN stops working. You&apos;ll see a new one to give them.</p>
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={resetPin} disabled={resettingPin}>{resettingPin ? "Resetting..." : "Yes, reset PIN"}</Button>
+                      <Button size="sm" variant="outline" onClick={() => setConfirmPin(false)} disabled={resettingPin}>Cancel</Button>
+                    </div>
+                  </div>
+                ) : (
+                  <Button size="sm" variant="outline" className="mt-2" onClick={() => setConfirmPin(true)}>
+                    <KeyRound className="h-4 w-4 mr-1" /> Reset PIN
+                  </Button>
+                )}
+              </div>
               <div><dt className="text-xs text-gray-500">Secondary Phone</dt><dd className="text-sm font-medium">{student.parent_secondary_phone ?? "—"}</dd></div>
               <div><dt className="text-xs text-gray-500">Parent Email</dt><dd className="text-sm font-medium">{student.parent_email ?? "—"}</dd></div>
             </dl>

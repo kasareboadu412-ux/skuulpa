@@ -110,7 +110,8 @@ export default function AdmissionsPage() {
       if (data.parent_login?.pin) {
         toast.success(
           `Application accepted. Parent login → phone ${data.parent_login.phone}, PIN ${data.parent_login.pin}`,
-          { duration: 12000 }
+          // Random and shown once, so it stays up until closed.
+          { duration: Infinity, closeButton: true }
         );
       } else {
         toast.success(`Application ${status}`);

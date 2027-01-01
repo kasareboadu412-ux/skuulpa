@@ -2,7 +2,7 @@
 
 Tested on 1 January 2027 with the production build against a local Supabase (Postgres 17) holding only `qa-bot-*` data. The live database, Paystack, SMS and email were not used.
 
-**Result: all 116 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
+**Result: all 119 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
 
 ## Do this first: the live database may be open to anyone
 
@@ -56,7 +56,7 @@ Both migrations can be run more than once (tested). To undo: `00011` needs no un
 
 | Module | Owner | Admin | Teacher | Accountant | Parent | Super admin | Notes |
 |---|---|---|---|---|---|---|---|
-| Account creation and sign-in | Pass | Pass | Pass | Pass | Pass, weak PIN | Pass | Super admin login could not be created before |
+| Account creation and sign-in | Pass | Pass | Pass | Pass | Pass, old PINs need a reset | Pass | Super admin login could not be created before |
 | Role limits and school walls | Pass | Pass | Pass | Pass | Pass | Pass | |
 | Direct database access | Pass | Pass | Pass | Pass | Pass | Pass | Passes only once `00012` has run |
 | Admissions and pupils | Pass | Pass | View only | View only | – | – | |
@@ -89,6 +89,7 @@ Both migrations can be run more than once (tested). To undo: `00011` needs no un
 | P1 | Generating report cards set a moved pupil's 90% card to 0% | Pupils without marks are skipped, and comments are kept |
 | P1 | Teachers could enter marks, homework and reports for any class; accountants for all | Own classes only |
 | P1 | Teachers could read expenses, payments and fees, and the SMS key and payroll leaked through the class list | Refused and removed |
+| P1 | A parent's PIN was the last 4 digits of their phone, and could not be changed | New parents get a random 6-digit PIN, shown once; admins can reset it, which also signs the parent out everywhere |
 | P1 | "Excused" could not be saved on the register; future dates could | Both fixed |
 | P1 | A second contact number could hand a child to the wrong parent's login | Main contact only |
 | P1 | No super admin login could be created | `super-admin/bootstrap` takes a password |
@@ -100,15 +101,15 @@ Both migrations can be run more than once (tested). To undo: `00011` needs no un
 
 ## Open
 
-### P0/P1: needs your decision
+### P0/P1: needs action by schools
 
-- **A parent's PIN is the last 4 digits of their phone number.** Anyone who knows the number can sign in and see the child's fees, results and attendance, and there is no way to change or reset a PIN. To repeat: add a pupil with phone 0201234567, sign in as that parent with 4567. Changing this affects every existing parent, so I left it. Suggested: random PIN for new parents, a "Reset PIN" button for staff, and PIN change for parents. `src/lib/parent-account.ts`, `src/app/api/auth/login/route.ts`
+- **Parents who already have a login keep the old PIN, the last 4 digits of their phone, until staff reset it.** Anyone who knows the number can sign in until then. Open the pupil, then Profile → **Reset PIN**. One reset covers all of that parent's children at the school.
 
 ### P2
 
 Found in the code review. Those marked * were also seen while running the app.
 
-- **Nothing slows down guessing** of passwords or PINs. A 4-digit PIN makes this worse. `api/auth/login`
+- **Nothing slows down guessing** of passwords or PINs. Random PINs have 6 digits, which helps, but old 4-digit ones are easy to guess. `api/auth/login`
 - **Plans don't expire.** A school with an expired plan keeps everything. A payment also re-opens a school you suspended. `lib/plan-limits.ts`, `api/paystack/webhook`
 - **Parents of a suspended school can still sign in.** `lib/auth-guard.ts` `requireParent`
 - **Owners can't recover a forgotten password.** Only an admin they created could help, and admins can't reset the owner.
@@ -122,6 +123,15 @@ Found in the code review. Those marked * were also seen while running the app.
 - **Bus and feeding**: the same child can be subscribed twice and is billed for both.
 - **MoMo import**: failed or reversed rows in the statement can be imported as payments; if a split payment fails half way, the saved half stays.
 - **Payroll leaves the employer's SSNIT out of expenses.**
+- **A parent with children at two schools can't be reset by either school**, because the new PIN would open the other school's records. There is no screen for this yet. Support can set one in the Supabase SQL editor, after checking who is asking:
+
+  ```sql
+  update auth.users set encrypted_password = extensions.crypt('skuulr-pin:' || 'NEW_6_DIGIT_PIN', extensions.gen_salt('bf'))
+  where email = 'parent_PHONE@skuulr.parent';
+  ```
+
+- **The first school to enrol a family is the one shown its PIN.** If a second school enrols the same number later, that PIN opens both. Parents can't change their own PIN yet.
+- **Two pupils saved at the same instant get the same admission number***, and the second save fails with an error. Saving again works. `lib/admission.ts`
 - **Admission numbers are unique across all schools**, so two schools can't both use `001`.
 - **The same phone typed as 024… and +23324… gives a parent who sees only part of their children** unless the login is linked to them.
 - **Teachers see colleagues' phone numbers and emails** in `GET /api/teachers`.
@@ -264,6 +274,7 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `schools` | GET | – | – | – | – | – | – | ✓ |
 | `schools` | PATCH | – | – | – | – | ✓ | ✓ | – |
 | `schools/setup` | POST | – | – | – | – | ✓ | ✓ | – |
+| `students/[id]/reset-pin` | POST | – | – | – | – | ✓ | ✓ | – |
 | `students/[id]` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `students/[id]` | PATCH | – | – | – | – | ✓ | ✓ | – |
 | `students/[id]` | DELETE | – | – | – | – | ✓ | ✓ | – |
