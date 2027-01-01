@@ -172,7 +172,7 @@ test.describe("one school cannot touch another", () => {
     const myFee = (await o.ok("POST", "/api/fees/structures", { name: "A fee", category: "other", amount: 10 })).data.id;
     const myAssess = (await a.teacher.ok("POST", "/api/academics/assessments", { class_id: a.classA, subject_id: a.maths, term_id: a.term, name: "A test", type: "test", max_score: 10 })).data.id;
     for (const [m, path, body] of [
-      ["GET", `students/${b.ama.id}`], ["PATCH", `students/${b.ama.id}`, { first_name: "Hacked" }], ["DELETE", `students/${b.ama.id}`],
+      ["GET", `students/${b.ama.id}`], ["PATCH", `students/${b.ama.id}`, { first_name: "Hacked" }], ["PATCH", `students/${b.ama.id}`, { status: "withdrawn" }],
       ["POST", "students", { first_name: "x", last_name: "y", class_id: b.classA, parent_primary_phone: qaPhone() }],
       ["PATCH", `classes/${b.classA}`, { name: "Hacked" }], ["PATCH", `classes/${a.classA}`, { teacher_id: b.teacher.id }], ["DELETE", `classes/${b.classA}`],
       ["PATCH", `teachers/${b.teacher.id}`, { status: "suspended" }], ["POST", `teachers/${b.teacher.id}/reset-password`],

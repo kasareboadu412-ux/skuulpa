@@ -147,7 +147,8 @@ export async function POST(request: NextRequest) {
       .select("*, student:students(*), bus_route:bus_routes(*), stop:bus_stops(*)")
       .single();
 
-    if (error?.code === "23P01") return NextResponse.json({ error: `${student.first_name} is already on this bus for these dates.` }, { status: 409 });
+    // 23P01: the same one exists. 40P01: the same one was being saved at this moment.
+    if (error?.code === "23P01" || error?.code === "40P01") return NextResponse.json({ error: `${student.first_name} is already on this bus for these dates.` }, { status: 409 });
     if (error) return NextResponse.json({ error: "Failed to create bus subscription" }, { status: 400 });
 
     // Record the bus fee on the student's ledger so it is payable like any fee.

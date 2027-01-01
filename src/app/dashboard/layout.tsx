@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   FileBarChart,
   MessageSquare,
+  Inbox,
   Settings,
   Bell,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@radix-ui/react-dropdown-menu";
+import { useUnread } from "@/lib/use-unread";
 import { toast } from "sonner";
 
 const navigation = [
@@ -47,9 +49,11 @@ const navigation = [
   { name: "Bus", href: "/dashboard/bus", icon: Bus, module: "bus" },
   { name: "Feeding", href: "/dashboard/feeding", icon: UtensilsCrossed, module: "feeding" },
   { name: "Academics", href: "/dashboard/academics", icon: BookOpen, module: "academics" },
-  { name: "Classes", href: "/dashboard/classes", icon: BookOpen, module: "academics" },
+  // Never switched off: homework and parent messages go by who teaches which class.
+  { name: "Classes", href: "/dashboard/classes", icon: BookOpen },
   { name: "Teachers", href: "/dashboard/teachers", icon: GraduationCap },
   { name: "Attendance", href: "/dashboard/attendance", icon: ClipboardCheck },
+  { name: "Parent Messages", href: "/dashboard/inbox", icon: Inbox },
   { name: "Messaging", href: "/dashboard/messaging", icon: MessageSquare },
   { name: "Reports", href: "/dashboard/reports", icon: FileBarChart, module: "reports" },
   { name: "Billing", href: "/dashboard/billing", icon: CreditCard },
@@ -89,6 +93,7 @@ export default function DashboardLayout({
   });
   const [loggingOut, setLoggingOut] = useState(false);
   const [role, setRole] = useState<string | null>(null);
+  const unread = useUnread(role && role !== "accountant" ? "/api/messages" : null);
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
   const [billing, setBilling] = useState<{ expired: boolean; lapsed: boolean; extras_off_at: string | null; is_trial: boolean; days_left: number | null } | null>(null);
 
@@ -219,6 +224,9 @@ export default function DashboardLayout({
               >
                 <item.icon className="h-4.5 w-4.5 flex-shrink-0" />
                 {item.name}
+                {item.href === "/dashboard/inbox" && unread > 0 && (
+                    <span className="ml-auto rounded-full bg-amber-500 px-2 text-xs font-semibold text-white">{unread > 99 ? "99+" : unread}<span className="sr-only"> new</span></span>
+                  )}
               </Link>
             );
           })}
@@ -303,7 +311,7 @@ export default function DashboardLayout({
           >
             {billing.expired
               ? billing.lapsed
-                ? "⚠ Your plan has ended, so its extra features are off. Your records are safe. Choose a plan to turn them back on."
+                ? "⚠ Your plan has ended, so its extra features are off. Parent messages, homework and your records stay. Choose a plan to turn them back on."
                 : `⚠ Your plan has ended. Its extra features switch off on ${formatDate(billing.extras_off_at ?? "")}. Choose a plan to keep them.`
               : `Your free trial ends in ${billing.days_left} day${billing.days_left === 1 ? "" : "s"}. Upgrade now →`}
           </Link>

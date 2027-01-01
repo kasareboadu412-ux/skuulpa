@@ -43,8 +43,8 @@ test("a plan that ended: a week of grace, then the Free limits and no extras, an
   expect((await s.owner.ok("GET", "/api/students")).data.length).toBe(max + 3);
 
   const boss = await superAdmin();
-  await boss.ok("PATCH", "/api/super-admin/schools", { id: s.schoolId, extend_trial_days: 10 });
-  expect((await s.owner.call("GET", "/api/bus/routes")).status, "extending the trial brings the extras back").toBe(200);
+  await boss.ok("PATCH", "/api/super-admin/schools", { id: s.schoolId, extend_days: 10 });
+  expect((await s.owner.call("GET", "/api/bus/routes")).status, "extending the plan brings the extras back").toBe(200);
   await endPlan(s, 9);
   const [{ id }] = await sql<{ id: string }>("select id from subscription_plans where code='enterprise'");
   await boss.ok("PATCH", "/api/super-admin/schools", { id: s.schoolId, plan_id: id });

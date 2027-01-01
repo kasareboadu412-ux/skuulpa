@@ -2,7 +2,7 @@
 
 Tested on 1 January 2027 with the production build against a local Supabase (Postgres 17) holding only `qa-bot-*` data. The live database, Paystack, SMS and email were not used.
 
-**Result: all 136 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
+**Result: all 146 browser and API tests pass.** Before the fixes, 25 of the first 64 passed. A few of those failures were mistakes in the tests; the rest are listed under Fixed. The fixes are on this branch and **nothing is live until you deploy, in the order below**.
 
 ## Do this first: the live database may be open to anyone
 
@@ -32,8 +32,8 @@ The order matters. Take a backup first.
    update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role":"super_admin"}'
    where email = 'YOUR_SUPER_ADMIN_EMAIL';
    ```
-2. **Run `supabase/migrations/00011_data_integrity.sql`, then `00013_school_records.sql`** in the SQL editor. The current app keeps working with both, but the new code can't add a pupil or switch term without `00013`. Read any warning: it names a table whose existing duplicates you need to clean before running that file again.
-3. **Check which schools will lose features, then deploy the code.** Plans now expire. Seven days after a plan or trial ends, a school drops to the Free plan's limits and loses admissions, bus, feeding, academics and report cards, reports, and accounting with payroll. Nothing is deleted. New schools start on a 14-day trial, so every older school that never paid is affected at once. This lists them:
+2. **Run `supabase/migrations/00011_data_integrity.sql`, then `00013_school_records.sql`, then `00014_parent_messages.sql`** in the SQL editor. The current app keeps working with all three. Without `00013` the new code can't add a pupil or switch term; without `00014` parent messages don't work. Read any warning: it names a table whose existing duplicates you need to clean before running that file again.
+3. **Check which schools will lose features, then deploy the code.** Plans now expire. Seven days after a plan or trial ends, a school drops to the Free plan's limits and loses admissions, bus, feeding, academics and report cards, reports, and accounting with payroll. The parent portal, parent messages, homework, behaviour notes, fees and attendance always stay on; only suspending or disabling the school stops them. Nothing is deleted. New schools start on a 14-day trial of the Free plan (50 pupils, 10 staff, every feature), so every older school that never paid is affected at once. This lists them:
 
    ```sql
    select s.name, s.subscription_plan, x.status, case when x.status = 'trial' then x.trial_ends_at else x.current_period_end end as ended
@@ -41,7 +41,7 @@ The order matters. Take a backup first.
    where (case when x.status = 'trial' then x.trial_ends_at else x.current_period_end end) < now() - interval '7 days';
    ```
 
-   To give a school more time, use Manage → **Extend Trial** in the super admin area, or move it to a different plan there, which then has no end date.
+   To give a school more time, use Manage → **Extend plan, without a payment** in the super admin area. The days are added to the plan it has, or to another plan picked there. Moving an ended school to a different plan without adding days gives it no end date.
 4. **Run `supabase/migrations/00012_close_direct_access.sql`.** This closes the hole. Before step 3 it would break the current app.
 5. **Look for damage from before.** More than one row per login here means someone may have given themselves a staff record:
 
@@ -51,7 +51,7 @@ The order matters. Take a backup first.
 
 6. In Supabase, Authentication → Sign In / Providers, turn off **Allow new users to sign up**. The app creates every account itself.
 
-All three migrations can be run more than once (tested). To undo: `00011` and `00013` need no undo. For `00012`, deploy the old code only together with the old policies, because old code can't read the closed tables.
+All four migrations can be run more than once (tested). To undo: `00011`, `00013` and `00014` need no undo. For `00012`, deploy the old code only together with the old policies, because old code can't read the closed tables.
 
 **Migration risks that remain**
 
@@ -115,7 +115,7 @@ All three migrations can be run more than once (tested). To undo: `00011` and `0
 | P2 | A mark could not be cleared | Empty the box and save |
 | P2 | Switching term could stop half way | One step in the database |
 | P2 | No refund, void or remove-fee buttons; a refund kept the early payment discount | All three, with who did it and why; the discount is taken back if the bill is no longer cleared |
-| P2 | A child could be on the same bus or meal plan twice | Refused, in parallel too. Cancelling one service no longer removes the charge for another |
+| P2 | A child could be on the same bus or meal plan twice | Refused, in parallel too, always with a clear message. Cancelling one service no longer removes the charge for another |
 | P2 | Failed and reversed MoMo rows were imported; a split could be half saved | Left out; saved whole or not at all |
 | P2 | Payroll left out the employer's SSNIT, and also PAYE and the staff's SSNIT | One extra expense line per month for all three |
 | P2 | The school that enrolled a family first knew its PIN for good | Parents are asked to choose their own, under More → Change PIN |
@@ -136,6 +136,8 @@ All three migrations can be run more than once (tested). To undo: `00011` and `0
 - **Nothing slows down guessing** of passwords or PINs. Random PINs have 6 digits, which helps, but old 4-digit ones are easy to guess. `api/auth/login`
 ### By design, worth knowing
 
+- **Parent messages are private.** A teacher's conversation is seen by that teacher and the parent only; the owner and admins share the "School office" ones. Nobody can edit or delete a message. New ones show as a number in the menu; no SMS or phone notification is sent.
+- **Pupils are disabled, never deleted.** Only deleting a whole school (super admin) removes them. A disabled pupil's parent no longer sees them.
 - **The photo of a score sheet still goes to Google**, with any names written on it. The class list no longer does. The teacher sees a note saying so; parents should be told too.
 - **Skuulr records a refund; it doesn't send money.**
 - Schools with payments can still be deleted by the super admin, who must type the school's name first.
@@ -150,7 +152,7 @@ Those marked * were also seen while running the app.
 - The super admin bell always shows "2".*
 - `POST /api/notifications/send` contacts nobody but saves the message as "sent".
 - Nothing in the app uses these routes: `GET /api/schools`, `schools/setup`, `super-admin/bootstrap`, `teachers/attendance` POST, `notifications/send`, `fees/student-ledger`, `fees/payments/[id]` GET and `receipt`, `terms` POST, `subjects/[id]` PATCH, `attendance/absences` POST, `academics/lesson-notes` POST.
-- Next.js warns that `middleware.ts` is to be renamed `proxy.ts`. ESLint reports 108 older problems (111 before this work).
+- Next.js warns that `middleware.ts` is to be renamed `proxy.ts`. ESLint reports 109 problems (111 before this work).
 
 ## Run it again
 
@@ -255,6 +257,9 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `homework/[id]/submissions` | PATCH | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `homework` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `homework` | POST | – | – | ✓ | ✓ | ✓ | ✓ | – |
+| `messages/[id]` | GET | – | – | ✓ | – | ✓ | ✓ | – |
+| `messages` | GET | – | – | ✓ | – | ✓ | ✓ | – |
+| `messages` | POST | – | – | ✓ | – | ✓ | ✓ | – |
 | `messaging/balance` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `messaging/send` | POST | – | – | – | – | ✓ | ✓ | – |
 | `messaging/send` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
@@ -267,6 +272,9 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `parent/homework/submission` | POST | – | ✓ | – | – | – | – | – |
 | `parent/homework/submission` | PUT | – | ✓ | – | – | – | – | – |
 | `parent/homework/view` | POST | – | ✓ | – | – | – | – | – |
+| `parent/messages/[id]` | GET | – | ✓ | – | – | – | – | – |
+| `parent/messages` | GET | – | ✓ | – | – | – | – | – |
+| `parent/messages` | POST | – | ✓ | – | – | – | – | – |
 | `parent/pin` | POST | – | ✓ | – | – | – | – | – |
 | `parent/results` | GET | – | ✓ | – | – | – | – | – |
 | `parent/students` | GET | – | ✓ | – | – | – | – | – |
@@ -285,7 +293,6 @@ Pages: owner and admin `/dashboard/*`; accountant only `/dashboard/fees`, `expen
 | `students/[id]/reset-pin` | POST | – | – | – | – | ✓ | ✓ | – |
 | `students/[id]` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `students/[id]` | PATCH | – | – | – | – | ✓ | ✓ | – |
-| `students/[id]` | DELETE | – | – | – | – | ✓ | ✓ | – |
 | `students/import` | POST | – | – | – | – | ✓ | ✓ | – |
 | `students` | GET | – | – | ✓ | ✓ | ✓ | ✓ | – |
 | `students` | POST | – | – | – | – | ✓ | ✓ | – |

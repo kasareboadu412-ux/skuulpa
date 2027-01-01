@@ -66,26 +66,16 @@ export async function PATCH(request: NextRequest) {
   try {
     const supabase = getServiceClient();
     const body = await request.json();
-    const { id, status, plan_id, extend_trial_days } = body;
+    const { id, status, plan_id } = body;
+    const extendDays = body.extend_days === undefined ? 0 : Number(body.extend_days);
 
     if (!id) return NextResponse.json({ error: "School ID is required" }, { status: 400 });
-
-    // ── Status change ──
-    if (status) {
-      if (!["active", "suspended", "pending_approval", "disabled"].includes(status)) {
-        return NextResponse.json({ error: "Invalid status." }, { status: 400 });
-      }
-      const updateData: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
-      if (status === "active") {
-        updateData.approved_at = new Date().toISOString();
-        updateData.approved_by = userId;
-      }
-      const { error } = await supabase.from("schools").update(updateData).eq("id", id);
-      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (!Number.isInteger(extendDays) || extendDays < 0 || extendDays > 3650) {
+      return NextResponse.json({ error: "Days to add must be a whole number up to 3650" }, { status: 400 });
     }
 
-    // ── Plan change / trial extension on the school's latest subscription ──
-    if (plan_id || extend_trial_days) {
+    // ── Plan change, and more days without a payment, on the school's latest subscription ──
+    if (plan_id || extendDays) {
       const { data: subRow } = await supabase
         .from("school_subscriptions")
         .select("id, status, trial_ends_at, current_period_end, plan_id")
@@ -110,12 +100,14 @@ export async function PATCH(request: NextRequest) {
         if (planCode) await supabase.from("schools").update({ subscription_plan: planCode.code }).eq("id", id);
       }
 
-      if (extend_trial_days) {
-        const base = subRow?.trial_ends_at ? new Date(subRow.trial_ends_at) : new Date();
-        const from = base.getTime() > Date.now() ? base : new Date();
-        from.setDate(from.getDate() + Number(extend_trial_days));
-        subUpdate.trial_ends_at = from.toISOString();
-        subUpdate.status = "trial";
+      // Days are added to the plan or trial they have: from its end date, or
+      // from today if that has passed.
+      if (extendDays) {
+        const { endsAt, expired } = planEnd(subRow);
+        if (!endsAt) return NextResponse.json({ error: "This school's plan has no end date, so there is nothing to extend" }, { status: 400 });
+        const until = new Date((expired ? Date.now() : endsAt.getTime()) + extendDays * 86_400_000).toISOString();
+        const trial = subRow?.status === "trial";
+        Object.assign(subUpdate, { status: trial ? "trial" : "active", trial_ends_at: trial ? until : null, current_period_end: until });
       }
 
       if (subRow?.id) {
@@ -130,6 +122,20 @@ export async function PATCH(request: NextRequest) {
           current_period_start: new Date().toISOString(),
         });
       }
+    }
+
+    // ── Status change ──
+    if (status) {
+      if (!["active", "suspended", "pending_approval", "disabled"].includes(status)) {
+        return NextResponse.json({ error: "Invalid status." }, { status: 400 });
+      }
+      const updateData: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
+      if (status === "active") {
+        updateData.approved_at = new Date().toISOString();
+        updateData.approved_by = userId;
+      }
+      const { error } = await supabase.from("schools").update(updateData).eq("id", id);
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
     const { data, error } = await supabase

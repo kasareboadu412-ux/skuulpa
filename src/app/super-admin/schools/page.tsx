@@ -123,6 +123,8 @@ function SubStatusBadge({ status }: { status: string }) {
   return <Badge variant={s.variant}>{s.label}</Badge>;
 }
 
+const planEndDate = (sub?: SchoolSubscription) => (sub?.status === "trial" ? sub.trial_ends_at : sub?.current_period_end) ?? null;
+
 const ALL_VALUE = "__all__";
 
 const statusOptions = [
@@ -161,6 +163,11 @@ function EditStatusDialog({
   const [saving, setSaving] = useState(false);
 
   const currentPlanId = school?.school_subscriptions?.[0]?.plan_id ?? "";
+  const endsAt = planEndDate(school?.school_subscriptions?.[0]);
+  const ended = !!endsAt && new Date(endsAt) < new Date();
+  const days = Number(extendDays);
+  const newEnd = endsAt && days > 0 && days <= 3650
+    ? new Date((ended ? new Date() : new Date(endsAt)).getTime() + days * 86_400_000).toISOString() : null;
 
   useEffect(() => {
     if (school) {
@@ -187,7 +194,7 @@ function EditStatusDialog({
     const body: Record<string, unknown> = { id: school.id };
     if (newStatus && newStatus !== school.status) body.status = newStatus;
     if (planId && planId !== currentPlanId) body.plan_id = planId;
-    if (Number(extendDays) > 0) body.extend_trial_days = Number(extendDays);
+    if (Number(extendDays) > 0) body.extend_days = Number(extendDays);
 
     if (Object.keys(body).length === 1) { onOpenChange(false); return; }
 
@@ -218,7 +225,7 @@ function EditStatusDialog({
         <DialogHeader>
           <DialogTitle>Manage School</DialogTitle>
           <DialogDescription>
-            Status, subscription plan and trial for <strong>{school?.name}</strong>
+            Status, plan and end date for <strong>{school?.name}</strong>
           </DialogDescription>
         </DialogHeader>
 
@@ -248,9 +255,18 @@ function EditStatusDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-gray-500">Extend Trial (days)</label>
-            <Input type="number" min="0" value={extendDays} onChange={(e) => setExtendDays(e.target.value)} />
-            <p className="text-xs text-gray-400">Adds days to the trial end date. Leave 0 for no change.</p>
+            <label htmlFor="extend-days" className="text-xs font-medium text-gray-500">Extend plan, without a payment (days)</label>
+            <Input id="extend-days" type="number" min="0" max="3650" value={extendDays} disabled={!endsAt} onChange={(e) => setExtendDays(e.target.value)} />
+            <div className="flex flex-wrap gap-2">
+              {[7, 30, 90, 365].map((d) => (
+                <Button key={d} type="button" variant="outline" size="sm" disabled={!endsAt} onClick={() => setExtendDays(String(d))}>{d} days</Button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-500">
+              {!endsAt
+                ? "This plan has no end date, so there is nothing to extend."
+                : `${ended ? "Ended" : "Ends"} on ${formatDate(endsAt)}.${newEnd ? ` New end date: ${formatDate(newEnd)}.` : ""}`}
+            </p>
           </div>
 
           {newStatus === "suspended" && (
@@ -345,11 +361,9 @@ function SchoolDetailRow({ school }: { school: School }) {
               </div>
             </div>
             <div>
-              <p className="text-xs text-gray-500">Period End</p>
+              <p className="text-xs text-gray-500">Ends</p>
               <p className="text-sm text-gray-900">
-                {sub.current_period_end
-                  ? formatDate(sub.current_period_end)
-                  : "—"}
+                {planEndDate(sub) ? formatDate(planEndDate(sub)!) : "No end date"}
               </p>
             </div>
             <div>
@@ -721,7 +735,7 @@ export default function SuperAdminSchools() {
                                   e.stopPropagation();
                                   handleEditStatus(school);
                                 }}
-                                title="Manage plan, status & trial"
+                                title="Manage or extend plan"
                               >
                                 <ArrowUpCircle className="h-4 w-4 mr-1" />
                                 Manage

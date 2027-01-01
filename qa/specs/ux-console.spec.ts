@@ -4,13 +4,13 @@ import { api, makeSchool, staffLogin, sql, uiLogin, PASSWORD, type School } from
 
 // Owner: .claude/agents/ux-console-agent.md
 const SHOTS = "qa/artifacts/screens";
-const OFFICE = ["", "/academics", "/admissions", "/attendance", "/billing", "/bus", "/classes", "/expenses", "/feeding", "/fees", "/messaging", "/payroll", "/reports", "/settings", "/students", "/teachers"].map((p) => `/dashboard${p}`);
+const OFFICE = ["", "/academics", "/admissions", "/attendance", "/billing", "/bus", "/classes", "/expenses", "/feeding", "/fees", "/inbox", "/messaging", "/payroll", "/reports", "/settings", "/students", "/teachers"].map((p) => `/dashboard${p}`);
 const PAGES = {
   owner: OFFICE,
   admin: OFFICE,
   accountant: ["/dashboard/fees", "/dashboard/expenses", "/dashboard/payroll", "/dashboard/reports"],
-  teacher: ["", "/assessments", "/attendance", "/behavior", "/classes", "/homework", "/payslips", "/schemes", "/students"].map((p) => `/teacher${p}`),
-  parent: ["", "/attendance", "/fees", "/homework", "/more", "/results"].map((p) => `/parent${p}`),
+  teacher: ["", "/assessments", "/attendance", "/behavior", "/classes", "/homework", "/messages", "/payslips", "/schemes", "/students"].map((p) => `/teacher${p}`),
+  parent: ["", "/attendance", "/fees", "/homework", "/messages", "/more", "/results"].map((p) => `/parent${p}`),
   super: ["", "/plans", "/schools", "/settings"].map((p) => `/super-admin${p}`),
 };
 type Role = keyof typeof PAGES;

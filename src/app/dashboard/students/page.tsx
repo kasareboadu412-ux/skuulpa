@@ -29,7 +29,8 @@ import {
   X,
   Eye,
   ChevronLeft,
-  Trash2,
+  UserX,
+  UserCheck,
   KeyRound,
   Upload,
   Download,
@@ -87,7 +88,7 @@ function FeeStatusBadge({ status }: { status: string }) {
 function StatusBadge({ status }: { status: string }) {
   if (status === "active") return <Badge variant="success">Active</Badge>;
   if (status === "graduated") return <Badge variant="info">Graduated</Badge>;
-  if (status === "withdrawn") return <Badge variant="danger">Withdrawn</Badge>;
+  if (status === "withdrawn") return <Badge variant="danger">Disabled</Badge>;
   if (status === "transferred") return <Badge variant="secondary">Transferred</Badge>;
   return <Badge variant="secondary">{status}</Badge>;
 }
@@ -703,8 +704,8 @@ export default function StudentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editStudent, setEditStudent] = useState<Student | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [statusTarget, setStatusTarget] = useState<Student | null>(null);
+  const [changing, setChanging] = useState(false);
   const [showImport, setShowImport] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -726,23 +727,28 @@ export default function StudentsPage() {
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
+  /** Pupils are never deleted: they are disabled, and can be enabled again. */
+  const changeStatus = async () => {
+    if (!statusTarget) return;
+    setChanging(true);
     try {
-      const res = await fetch(`/api/students/${deleteTarget.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/students/${statusTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: statusTarget.status === "active" ? "withdrawn" : "active" }),
+      });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error || "Failed to remove student");
+        toast.error(data.error || "Failed to update student");
         return;
       }
-      toast.success(`${deleteTarget.first_name} ${deleteTarget.last_name} removed`);
-      setDeleteTarget(null);
+      toast.success(`${statusTarget.first_name} ${statusTarget.last_name} ${statusTarget.status === "active" ? "disabled" : "enabled"}`);
+      setStatusTarget(null);
       void loadAll();
     } catch {
       toast.error("Network error. Please try again.");
     } finally {
-      setDeleting(false);
+      setChanging(false);
     }
   };
 
@@ -810,7 +816,7 @@ export default function StudentsPage() {
                 <SelectItem value="all">All Status</SelectItem>
                 <SelectItem value="active">Active</SelectItem>
                 <SelectItem value="graduated">Graduated</SelectItem>
-                <SelectItem value="withdrawn">Withdrawn</SelectItem>
+                <SelectItem value="withdrawn">Disabled</SelectItem>
                 <SelectItem value="transferred">Transferred</SelectItem>
               </SelectContent>
             </Select>
@@ -844,7 +850,9 @@ export default function StudentsPage() {
                       <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
                         <Button aria-label="View" variant="ghost" size="icon" onClick={() => setSelectedStudent(s)}><Eye className="h-4 w-4" /></Button>
                         <Button aria-label="Edit" variant="ghost" size="icon" onClick={() => { setEditStudent(s); setShowForm(true); }}><Edit className="h-4 w-4" /></Button>
-                        <Button aria-label="Delete" variant="ghost" size="icon" onClick={() => setDeleteTarget(s)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                        <Button aria-label={s.status === "active" ? "Disable" : "Enable"} title={s.status === "active" ? "Disable" : "Enable"} variant="ghost" size="icon" onClick={() => setStatusTarget(s)}>
+                          {s.status === "active" ? <UserX className="h-4 w-4 text-red-600" /> : <UserCheck className="h-4 w-4 text-green-700" />}
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -873,21 +881,22 @@ export default function StudentsPage() {
         classes={classes}
       />
 
-      {deleteTarget && (
+      {statusTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <Card className="w-full max-w-sm">
             <CardHeader>
-              <CardTitle>Remove student?</CardTitle>
+              <CardTitle>{statusTarget.status === "active" ? "Disable student?" : "Enable student?"}</CardTitle>
               <CardDescription>
-                {deleteTarget.first_name} {deleteTarget.last_name} will be withdrawn and removed from
-                active rosters. Their records (fees, attendance, results) are preserved and they can be
-                reactivated later by editing their status.
+                {statusTarget.first_name} {statusTarget.last_name}{" "}
+                {statusTarget.status === "active"
+                  ? "leaves the class lists, and their parent can no longer see them in the app. Fees, attendance and results are kept, and you can enable them again at any time."
+                  : "goes back on the class lists, and their parent can see them in the app again. They count towards your plan's student limit."}
               </CardDescription>
             </CardHeader>
             <CardFooter className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleting}>Cancel</Button>
-              <Button className="bg-red-600 hover:bg-red-700" onClick={handleDelete} disabled={deleting}>
-                {deleting ? "Removing..." : "Remove Student"}
+              <Button variant="outline" onClick={() => setStatusTarget(null)} disabled={changing}>Cancel</Button>
+              <Button className={statusTarget.status === "active" ? "bg-red-600 hover:bg-red-700" : ""} onClick={changeStatus} disabled={changing}>
+                {changing ? "Saving..." : statusTarget.status === "active" ? "Disable student" : "Enable student"}
               </Button>
             </CardFooter>
           </Card>

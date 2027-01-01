@@ -10,11 +10,13 @@ import {
   CalendarCheck,
   BookOpen,
   Ellipsis,
+  MessageSquare,
   LogOut,
   School,
   User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useUnread } from "@/lib/use-unread";
 import { SelectedChildContext } from "./selected-child";
 import {
   Select,
@@ -53,6 +55,7 @@ const navItems = [
   { href: "/parent/results", label: "Results", icon: ClipboardList },
   { href: "/parent/attendance", label: "Attendance", icon: CalendarCheck },
   { href: "/parent/homework", label: "Homework", icon: BookOpen },
+  { href: "/parent/messages", label: "Messages", icon: MessageSquare },
   { href: "/parent/more", label: "More", icon: Ellipsis },
 ];
 
@@ -72,6 +75,7 @@ const CHILD_KEY = "skuulr:parent-selected-child";
 export default function ParentLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const unread = useUnread("/api/parent/messages");
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [school, setSchool] = useState<SchoolInfo | null>(null);
@@ -210,7 +214,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
 
       {/* Mobile Bottom Nav */}
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t z-20 md:hidden">
-        <div className="max-w-5xl mx-auto flex items-center justify-around h-16 px-2">
+        <div className="max-w-5xl mx-auto flex items-center justify-around h-16 px-1">
           {navItems.map((item) => {
             const isActive =
               item.href === "/parent"
@@ -221,7 +225,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-lg transition-colors ${
+                className={`flex flex-col items-center justify-center relative gap-0.5 px-1 py-1 rounded-lg transition-colors ${
                   isActive
                     ? "text-blue-600"
                     : "text-gray-500 hover:text-gray-700"
@@ -229,6 +233,9 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
               >
                 <Icon className="h-5 w-5" />
                 <span className="text-[10px] font-medium">{item.label}</span>
+                {item.href === "/parent/messages" && unread > 0 && (
+                    <span className="absolute right-1 top-0 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{unread > 99 ? "99+" : unread}<span className="sr-only"> new</span></span>
+                  )}
               </Link>
             );
           })}
@@ -256,6 +263,9 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
               >
                 <Icon className="h-5 w-5" />
                 {item.label}
+                {item.href === "/parent/messages" && unread > 0 && (
+                    <span className="ml-auto rounded-full bg-red-600 px-2 text-xs font-semibold text-white">{unread > 99 ? "99+" : unread}<span className="sr-only"> new</span></span>
+                  )}
               </Link>
             );
           })}

@@ -100,7 +100,8 @@ export async function POST(request: NextRequest) {
       .select("*, student:students(*), feeding_plan:feeding_plans(*)")
       .single();
 
-    if (error?.code === "23P01") return NextResponse.json({ error: already }, { status: 409 });
+    // 23P01: the same one exists. 40P01: the same one was being saved at this moment.
+    if (error?.code === "23P01" || error?.code === "40P01") return NextResponse.json({ error: already }, { status: 409 });
     if (error) return NextResponse.json({ error: "Failed to create feeding subscription" }, { status: 400 });
 
     // Term total = daily rate × days per week × weeks in term.

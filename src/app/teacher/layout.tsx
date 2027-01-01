@@ -19,10 +19,12 @@ import {
   LogOut,
   User,
   Wallet,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { useUnread } from "@/lib/use-unread";
 import { clockWithGps, onClockChange, type TodayClock } from "@/lib/gps-clock";
 
 const navItems = [
@@ -31,6 +33,7 @@ const navItems = [
   { label: "Classes", href: "/teacher/classes", icon: GraduationCap },
   { label: "Assessments", href: "/teacher/assessments", icon: FileSpreadsheet },
   { label: "Homework", href: "/teacher/homework", icon: BookOpen },
+  { label: "Parent Messages", href: "/teacher/messages", icon: MessageSquare },
   { label: "Schemes of Work", href: "/teacher/schemes", icon: BookText },
   { label: "Students", href: "/teacher/students", icon: Users },
   { label: "Behavior", href: "/teacher/behavior", icon: AlertTriangle },
@@ -40,6 +43,7 @@ const navItems = [
 export default function TeacherLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const unread = useUnread("/api/messages");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [teacherName, setTeacherName] = useState<string>("");
   const [classAssignments, setClassAssignments] = useState<string[]>([]);
@@ -178,6 +182,9 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
                 >
                   <Icon className="h-5 w-5 flex-shrink-0" />
                   {item.label}
+                  {item.href === "/teacher/messages" && unread > 0 && (
+                    <span className="ml-auto rounded-full bg-red-600 px-2 text-xs font-semibold text-white">{unread > 99 ? "99+" : unread}<span className="sr-only"> new</span></span>
+                  )}
                 </Link>
               );
             })}

@@ -4,7 +4,7 @@ description: Tests admissions, classes, terms, attendance, marks, report cards a
 tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 
-You own `qa/specs/academic-flow.spec.ts`: a child's school life from application to report card.
+You own `qa/specs/academic-flow.spec.ts` and `qa/specs/parent-messages.spec.ts`: a child's school life from application to report card.
 
 Journeys: public application → accepted → pupil, parent login and fees; class and staff set-up; register; assessment → marks → report card → what the parent sees; homework set → handed in → marked; new term and new year.
 
@@ -17,6 +17,8 @@ What must always hold:
 5. The register refuses future dates and unknown statuses, and saves every status the screen offers, "Excused" included.
 6. Exactly one current term per school, also when two people switch at once.
 7. Today is always inside the year and near the term that a new school gets, whichever month it registers in.
+
+Also: the parent portal, parent messages, homework and behaviour notes never depend on the school's plan (no `requireStaffModule` in those routes); only a suspended or disabled school loses them. Pupils are disabled, never deleted.
 
 ## Ground rules (all Skuulr QA agents)
 

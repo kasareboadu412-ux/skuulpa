@@ -139,34 +139,4 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const auth = await requireStaff();
-  if (auth instanceof NextResponse) return auth;
-  const { schoolId, role } = auth;
-
-  // Only proprietors and admins may remove students.
-  if (role !== "proprietor" && role !== "admin") {
-    return NextResponse.json({ error: "Only an admin can remove students" }, { status: 403 });
-  }
-
-  try {
-    const { id } = await params;
-    const supabase = getServiceClient();
-
-    const { data, error } = await supabase
-      .from("students")
-      .update({ status: "withdrawn", updated_at: new Date().toISOString() })
-      .eq("id", id)
-      .eq("school_id", schoolId)
-      .select("*, class:classes(*)")
-      .single();
-
-    if (error) return NextResponse.json({ error: "Student not found" }, { status: 404 });
-    return NextResponse.json({ data });
-  } catch {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
-  }
-}
+// No DELETE: pupils are disabled (PATCH status) so that their records stay.
