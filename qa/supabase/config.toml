@@ -1,0 +1,33 @@
+# Local-only Supabase stack for the QA suite. Never linked to a real project.
+project_id = "skuulr-qa"
+
+[api]
+port = 55321
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+port = 55322
+major_version = 17
+
+[db.migrations]
+# Applied by qa/stack.mjs: two migrations share the 00006 prefix, which the
+# Supabase CLI refuses.
+enabled = false
+
+[db.seed]
+enabled = false
+
+[auth]
+site_url = "http://127.0.0.1:3100"
+# Same as a default hosted project: anyone holding the anon key can sign up.
+enable_signup = true
+
+[auth.rate_limit]
+sign_in_sign_ups = 10000
+token_refresh = 10000
+
+[auth.email]
+enable_signup = true
+# Worst case for the app: direct sign-ups are usable straight away.
+enable_confirmations = false

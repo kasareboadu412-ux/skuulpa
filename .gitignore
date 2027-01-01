@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# QA suite
+/qa/.env.json
+/qa/artifacts/
+/qa/supabase/.temp
+/qa/supabase/.branches
